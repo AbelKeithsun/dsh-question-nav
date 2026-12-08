@@ -149,8 +149,20 @@ function projectionEntries(face: ObservableFace | undefined): QuestionEntry[] {
     && typeof (item as QuestionEntry).turn === 'number')
 }
 
-function findConvRoot(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-slot="conversation"] > div[data-phase]')
+/**
+ * The conversation column the rail anchors to.
+ *
+ * DSH 0.2.x moved the `data-phase` marker from a `[data-slot="conversation"]`
+ * child onto the Conversation main panel root, and the transcript scrollport
+ * (`[data-conversation-scroll]`) is the most stable, always-present anchor.
+ * The older selectors stay as fallbacks so one host DOM change cannot drop the
+ * rail into the frame's top-left corner (the sidebar).
+ */
+function findConversationAnchor(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-conversation-scroll]')
+    ?? document.querySelector<HTMLElement>('[data-slot="conversation"] > div[data-phase]')
+    ?? document.querySelector<HTMLElement>('[data-slot="conversation"]')
+    ?? document.querySelector<HTMLElement>('[data-phase="active"]')
 }
 
 /** Structural equality of two dot lists (member keys fully capture a dot's
@@ -247,6 +259,12 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   const [cascadeTop, setCascadeTop] = useState<number | null>(null)
   // Whether the conversation column is too narrow for an edge rail.
   const [narrow, setNarrow] = useState(false)
+  // Whether the first successful anchor has been written; the rail stays
+  // invisible until then so it can never paint in the frame's top-left
+  // corner (over the session list) during startup.
+  const [placed, setPlaced] = useState(false)
+  const placedRef = useRef(false)
+  placedRef.current = placed
   const panelRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const cascadeRef = useRef<HTMLDivElement | null>(null)
@@ -431,17 +449,24 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     let idle = 0
     let stopped = false
     let observer: ResizeObserver | null = null
+    let mutations: MutationObserver | null = null
     const observed = { frame: null as Element | null, convRoot: null as Element | null }
 
     const applyLayout = (): boolean => {
-      const convRoot = findConvRoot()
-      // Keep looping while the anchors are not both present (conversation not
-      // mounted yet / mid-reflow), so a late mount still aligns.
-      if (convRoot === null) return true
+      const convRoot = findConversationAnchor()
+      if (convRoot === null) {
+        // Not mounted yet (startup / view switch): stay hidden and park; the
+        // mutation observer wakes us when the conversation lands.
+        setPlaced(false)
+        return false
+      }
       const convRect = convRoot.getBoundingClientRect()
       const tooNarrow = convRect.width > 0 && convRect.width < MIN_CONVERSATION_WIDTH
       setNarrow((prev) => (prev === tooNarrow ? prev : tooNarrow))
-      if (tooNarrow) return false
+      if (tooNarrow) {
+        setPlaced(false)
+        return false
+      }
       const panel = panelRef.current
       if (panel === null) return true
       const frame = panel.closest('[data-shell-overlay]')?.parentElement ?? null
@@ -483,6 +508,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
         panel.style.height = height
         panel.style.right = right
         panel.style.left = ''
+        setPlaced(true)
         return true
       }
       const left = `${convRect.left - frameRect.left}px`
@@ -494,6 +520,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
       panel.style.height = height
       panel.style.left = left
       panel.style.right = ''
+      setPlaced(true)
       return true
     }
 
@@ -513,18 +540,30 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     if (observer !== null) {
       const panel = panelRef.current
       const frame = panel?.closest('[data-shell-overlay]')?.parentElement ?? null
-      const convRoot = findConvRoot()
+      const convRoot = findConversationAnchor()
       if (frame !== null) { observer.observe(frame, { box: 'border-box' }); observed.frame = frame }
       if (convRoot !== null) { observer.observe(convRoot, { box: 'border-box' }); observed.convRoot = convRoot }
     }
 
     // Initial alignment; the loop keeps correcting through layout transitions.
+    // The conversation subtree mounts after the first frame (and remounts on
+    // view switches): wake the layout on any child-list change while parked.
+    if (typeof MutationObserver !== 'undefined') {
+      mutations = new MutationObserver(() => {
+        // Cheap guard: wake only while parked or after the anchor node was
+        // replaced (a view remount). Streaming text changes stay ignored.
+        if (!placedRef.current || findConversationAnchor() !== observed.convRoot) wake()
+      })
+      mutations.observe(document.body, { childList: true, subtree: true })
+    }
+
     wake()
     window.addEventListener('resize', wake)
     return () => {
       stopped = true
       if (raf !== 0) cancelAnimationFrame(raf)
       observer?.disconnect()
+      mutations?.disconnect()
       window.removeEventListener('resize', wake)
     }
   }, [visible, align, narrow])
@@ -739,7 +778,11 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   return (
     <div
       ref={panelRef}
-      className={align === 'right' ? `${styles.rail} ${styles.railRight}` : styles.rail}
+      className={[
+        styles.rail,
+        align === 'right' ? styles.railRight : '',
+        placed ? '' : styles.railPending,
+      ].filter(Boolean).join(' ')}
       data-question-nav="rail"
       onPointerEnter={() => { pointerInsideRef.current = true }}
       onPointerLeave={() => { pointerInsideRef.current = false }}

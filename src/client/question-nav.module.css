@@ -21,6 +21,12 @@
   left: auto;
 }
 
+/* Before the first successful anchor write the panel must never paint at the
+   CSS default (frame left edge, over the session list). */
+.railPending {
+  visibility: hidden;
+}
+
 /* The paging queue: the fixed column (count + ▲, then the scrollable dot band,
    then ▼). Clamped to 60% of the conversation height and vertically centered
    (auto margins); when the queue overflows, only the middle dot band scrolls
