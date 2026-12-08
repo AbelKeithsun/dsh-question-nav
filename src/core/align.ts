@@ -15,11 +15,14 @@ export type AlignPreference = typeof ALIGN_OPTIONS[number]
 /** Default anchor edge when the user-settings document has no override. */
 export const DEFAULT_ALIGN: AlignPreference = 'left'
 
-/** Profile entry id (settings namespace) of this plugin's config section —
- * the plugin's cordis name, which the Loader assigns as the entry id. Spelled
- * here rather than imported: the client bundle must not depend on a Host
- * package. */
-export const QUESTION_NAV_SETTINGS_NS = 'dsh-question-nav'
+/**
+ * Settings namespace of this plugin's config section: the profile entry id the
+ * Loader assigns (`dsh-settings` keys namespaces by `entry.options.id`). The
+ * bundle patch pins that id to `question-nav`; the package name is NOT the
+ * namespace. Spelled here rather than imported: the client bundle must not
+ * depend on a Host package.
+ */
+export const QUESTION_NAV_SETTINGS_NS = 'question-nav'
 
 /** Field carrying the selected anchor edge. */
 export const ALIGN_FIELD = 'align'

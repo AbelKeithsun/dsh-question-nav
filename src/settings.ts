@@ -29,7 +29,11 @@ export interface QuestionNavSettings {
 
 /** The plugin's `Config` schema: the Loader derives the profile entry (and the
  * settings page) from it; the entry id is the plugin's cordis name. */
-export const QuestionNavSettingsSchema: z<QuestionNavSettings> = z.object({
-  [ALIGN_FIELD]: z.union([...ALIGN_OPTIONS]).default(DEFAULT_ALIGN),
-  [PAGE_SIZE_FIELD]: z.union([...PAGE_SIZE_OPTIONS]).default(DEFAULT_PAGE_SIZE),
+export const QuestionNavSettingsSchema = z.object({
+  // `.volatile()` is what lets the browser settings form mutate the field
+  // live: the settings Host rejects writes to a plugin entry with no volatile
+  // fields ("Plugin entry ... has no volatile fields"). Both fields apply
+  // without remounting the rail, so both are volatile.
+  [ALIGN_FIELD]: z.union([...ALIGN_OPTIONS]).default(DEFAULT_ALIGN).volatile(),
+  [PAGE_SIZE_FIELD]: z.union([...PAGE_SIZE_OPTIONS]).default(DEFAULT_PAGE_SIZE).volatile(),
 })

@@ -15,6 +15,7 @@ import {
   DEFAULT_PAGE_SIZE, PAGE_SIZE_FIELD, PAGE_SIZE_OPTIONS,
   type PageSize,
 } from '../src/core/page-size.ts'
+import { QuestionNavSettingsSchema } from '../src/settings.ts'
 
 type Section = { align?: unknown; pageSize?: unknown }
 
@@ -58,8 +59,19 @@ describe('core/align', () => {
   it('exposes the left/right options and defaults to left', () => {
     expect(ALIGN_OPTIONS).toEqual(['left', 'right'])
     expect(DEFAULT_ALIGN).toBe('left')
-    expect(QUESTION_NAV_SETTINGS_NS).toBe('dsh-question-nav')
+    // Settings namespaces are Host plugin entry ids, not package names.
+    expect(QUESTION_NAV_SETTINGS_NS).toBe('question-nav')
     expect(ALIGN_FIELD).toBe('align')
+  })
+})
+
+describe('host settings schema', () => {
+  it('marks both fields volatile so the browser form may write them live', () => {
+    const dict = (QuestionNavSettingsSchema as unknown as {
+      dict: Record<string, { meta?: { volatile?: boolean } }>
+    }).dict
+    expect(dict[ALIGN_FIELD]?.meta?.volatile).toBe(true)
+    expect(dict[PAGE_SIZE_FIELD]?.meta?.volatile).toBe(true)
   })
 })
 
