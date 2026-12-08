@@ -7,6 +7,11 @@
  * to at most 60% of the conversation height, scrolling within that band when
  * the session has more dots than fit.
  *
+ * The rail belongs to the Chat view: DSH mounts only the selected
+ * `conversation.view` entry, so while another conversation tab (Trajectory,
+ * Memory, todos, …) is open the transcript is gone and the rail hides with
+ * it, returning when Chat is selected again.
+ *
  * The band is virtualized on a fixed pitch: only the dots inside the viewport
  * (plus an overscan and the hovered dot's magnification window) are mounted,
  * while a spacer keeps the scroll geometry exact. A 500-question session
@@ -60,6 +65,9 @@ import { DOT_GAP, DOT_SIZE, FOCUS_RADIUS, clampScrollTop, focusCardMetrics, focu
 import { dotInView, dotWindow } from '../core/virtual.ts'
 import { readingLineOffset } from '../core/active-dot.ts'
 import { formatQuestionTime } from '../core/time.ts'
+import {
+  findConversationAnchor, isChatViewActive, observeChatViewActive,
+} from './conversation-anchor.ts'
 import type { QuestionNavKey } from './locales.ts'
 import styles from './question-nav.module.css'
 
@@ -151,22 +159,6 @@ function projectionEntries(face: ObservableFace | undefined): QuestionEntry[] {
     && typeof (item as QuestionEntry).id === 'string'
     && typeof (item as QuestionEntry).seq === 'number'
     && typeof (item as QuestionEntry).turn === 'number')
-}
-
-/**
- * The conversation column the rail anchors to.
- *
- * DSH 0.2.x moved the `data-phase` marker from a `[data-slot="conversation"]`
- * child onto the Conversation main panel root, and the transcript scrollport
- * (`[data-conversation-scroll]`) is the most stable, always-present anchor.
- * The older selectors stay as fallbacks so one host DOM change cannot drop the
- * rail into the frame's top-left corner (the sidebar).
- */
-function findConversationAnchor(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-conversation-scroll]')
-    ?? document.querySelector<HTMLElement>('[data-slot="conversation"] > div[data-phase]')
-    ?? document.querySelector<HTMLElement>('[data-slot="conversation"]')
-    ?? document.querySelector<HTMLElement>('[data-phase="active"]')
 }
 
 /** Structural equality of two dot lists (member keys fully capture a dot's
@@ -263,6 +255,10 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   const [cascadeTop, setCascadeTop] = useState<number | null>(null)
   // Whether the conversation column is too narrow for an edge rail.
   const [narrow, setNarrow] = useState(false)
+  // Whether the anchored Conversation shows its Chat view. Opening another
+  // `conversation.view` tab (轨迹 / 记忆 / todos / …) unmounts the transcript;
+  // the rail describes the transcript and hides with it.
+  const [chatActive, setChatActive] = useState(() => isChatViewActive())
   // Whether the first successful anchor has been written; the rail stays
   // invisible until then so it can never paint in the frame's top-left
   // corner (over the session list) during startup.
@@ -436,6 +432,30 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     return () => window.removeEventListener('question-nav:jump-failed', onJumpFailed)
   }, [props])
 
+  // Follow the Chat view's liveness. DSH renders only the selected
+  // `conversation.view` entry, so opening 轨迹 / 记忆 / any other conversation
+  // tab unmounts the transcript while the scrollport stays behind. A rail of
+  // question dots over a Trajectory or Memory tab has nothing to anchor to:
+  // hide it with the transcript, and restore it when Chat comes back.
+  useEffect(() => {
+    if (!visible) {
+      setChatActive(false)
+      return
+    }
+    const sync = (active: boolean): void => {
+      setChatActive((previous) => (previous === active ? previous : active))
+      if (active) return
+      // Drop transient hover output: it unmounts with the rail, so a held
+      // cascade must not reappear when Chat returns.
+      setFocus(null)
+      setCascadeTop(null)
+      setPlaced(false)
+      pointerInsideRef.current = false
+    }
+    sync(isChatViewActive())
+    return observeChatViewActive(sync)
+  }, [visible])
+
   // Anchor the minimap to the conversation column: position it at the
   // configured edge of the conversation root and reserve a thin rail.
   //
@@ -448,7 +468,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   // The loop runs while the layout is still moving, then parks itself after a
   // few stable frames; observers re-wake it on the next change.
   useLayoutEffect(() => {
-    if (!visible) return
+    if (!visible || !chatActive) return
     let raf = 0
     let idle = 0
     let stopped = false
@@ -570,7 +590,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
       mutations?.disconnect()
       window.removeEventListener('resize', wake)
     }
-  }, [visible, align, narrow])
+  }, [visible, align, narrow, chatActive])
 
   // Detect band overflow: drives the ▲/▼ paging buttons. Re-checked when the
   // dots change and whenever the band itself resizes (the layout loop above
@@ -605,7 +625,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   // replaces the old per-row scan: the marker reads as "the question I am
   // looking at" without measuring every rendered row.
   useEffect(() => {
-    if (!visible || dots.length === 0) {
+    if (!visible || !chatActive || dots.length === 0) {
       setCurrentKey(null)
       return
     }
@@ -672,7 +692,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
       document.removeEventListener('scroll', schedule, true)
       window.removeEventListener('resize', schedule)
     }
-  }, [visible, dots, keyToDot])
+  }, [visible, chatActive, dots, keyToDot])
 
   // Keep the active marker inside the band: when the reader's position leaves
   // the comfortable zone, scroll the band (never the transcript) to center
@@ -777,7 +797,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   }
 
   // Every hook above runs unconditionally; only the output is conditional.
-  if (!visible || narrow) return null
+  if (!visible || narrow || !chatActive) return null
 
   return (
     <div

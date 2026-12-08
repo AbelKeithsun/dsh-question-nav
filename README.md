@@ -85,6 +85,11 @@ Plugin settings (rail alignment + dots per page):
   row, checkpoint, or push frame.
 - **Narrow-column policy**: below a 700 px conversation column the rail hides
   instead of covering the transcript and its scrollbar.
+- **Transcript-bound**: the dots describe the Chat view, so selecting another
+  conversation tab — **Trajectory, Memory, todos, skills, …** — hides the rail
+  together with the chat transcript, and it returns the moment Chat is
+  selected again. An embedded side-panel Conversation never counts as the
+  anchored transcript.
 - **Built-in navigator switch**: a third setting hides DSH's own right-edge
   turn navigator — the plugin injects one global, locale-aware `display:none`
   rule and removes it again when you choose Show — so the two rails never

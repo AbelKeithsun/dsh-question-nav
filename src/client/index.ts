@@ -49,6 +49,7 @@ import { extractQuestions } from '../core/nodes.ts'
 import { QUESTION_NAV_SETTINGS_NS } from '../core/align.ts'
 import { jumpToQuestion, type JumpFailureCode, type JumpPorts } from '../core/jump.ts'
 import { applyNativeNavHidden } from './native-nav.ts'
+import { isChatViewActive } from './conversation-anchor.ts'
 
 /** Locale namespace this plugin owns. */
 const NS = 'question-nav'
@@ -146,7 +147,7 @@ function jumpPortsFor(ctx: ClientContext, sessionId: SessionId): JumpPorts {
       if (binding === undefined) throw new Error('session unavailable')
       await binding.session.loadThrough(seq as SessionSeq)
     },
-    isViewActive: () => document.querySelector('[data-chat-flow]') !== null,
+    isViewActive: () => isChatViewActive(),
     findRow: (key: string) => {
       for (const candidate of Array.from(document.querySelectorAll<HTMLElement>('[data-chat-anchor-key]'))) {
         if (candidate.dataset.chatAnchorKey === key) return candidate
