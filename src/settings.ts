@@ -18,6 +18,9 @@ import {
   DEFAULT_PAGE_SIZE, PAGE_SIZE_FIELD, PAGE_SIZE_OPTIONS,
   type PageSize,
 } from './core/page-size.ts'
+import {
+  DEFAULT_HIDE_NATIVE, HIDE_NATIVE_FIELD,
+} from './core/native-nav.ts'
 
 /** Durable settings section shared by the Host schema and the browser form. */
 export interface QuestionNavSettings {
@@ -25,6 +28,8 @@ export interface QuestionNavSettings {
   align: AlignPreference
   /** Dots revealed per ▲/▼ paging-button click. */
   pageSize: PageSize
+  /** Hide DSH's own turn navigator so only this plugin's rail shows. */
+  hideNativeNav: boolean
 }
 
 /** The plugin's `Config` schema: the Loader derives the profile entry (and the
@@ -36,4 +41,5 @@ export const QuestionNavSettingsSchema = z.object({
   // without remounting the rail, so both are volatile.
   [ALIGN_FIELD]: z.union([...ALIGN_OPTIONS]).default(DEFAULT_ALIGN).volatile(),
   [PAGE_SIZE_FIELD]: z.union([...PAGE_SIZE_OPTIONS]).default(DEFAULT_PAGE_SIZE).volatile(),
+  [HIDE_NATIVE_FIELD]: z.boolean().default(DEFAULT_HIDE_NATIVE).volatile(),
 })

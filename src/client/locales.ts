@@ -17,6 +17,10 @@ export const zh = {
   'settings.align.right': '右侧',
   'settings.pagesize.title': '每次翻出数量',
   'settings.pagesize.desc': '点击 ▲/▼ 三角按钮时，每次翻出的隐藏圆点数量。',
+  'settings.native.title': '内置轮次导航',
+  'settings.native.desc': '隐藏 DSH 自带的右侧轮次导航，避免与该插件的导航条重叠。',
+  'settings.native.hide': '隐藏',
+  'settings.native.show': '显示',
 } as const
 
 export const en = {
@@ -34,6 +38,10 @@ export const en = {
   'settings.align.right': 'Right',
   'settings.pagesize.title': 'Dots per page',
   'settings.pagesize.desc': 'How many hidden dots one click of the ▲/▼ paging buttons reveals.',
+  'settings.native.title': 'Built-in turn navigator',
+  'settings.native.desc': "Hide DSH's own right-edge turn navigator so it cannot overlap this plugin's rail.",
+  'settings.native.hide': 'Hide',
+  'settings.native.show': 'Show',
 } as const
 
 export type QuestionNavKey = keyof typeof zh

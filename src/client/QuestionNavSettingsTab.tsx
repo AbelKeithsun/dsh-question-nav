@@ -31,6 +31,7 @@ export function QuestionNavSettingsTab(props: ComponentProps): React.JSX.Element
   useSettingsTick(props.subscribeSettings)
   const align = props.align()
   const pageSize = props.pageSize()
+  const hideNativeNav = props.hideNativeNav()
   const t = props.t
 
   return (
@@ -66,6 +67,28 @@ export function QuestionNavSettingsTab(props: ComponentProps): React.JSX.Element
             {option}
           </button>
         ))}
+      </div>
+      <p className={styles.settingsTitle}>{t('settings.native.title')}</p>
+      <p className={styles.settingsDesc}>{t('settings.native.desc')}</p>
+      <div className={styles.segmented} role="radiogroup" aria-label={t('settings.native.title')}>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={hideNativeNav}
+          className={hideNativeNav ? `${styles.segment} ${styles.segmentActive}` : styles.segment}
+          onClick={() => props.setHideNativeNav(true)}
+        >
+          {t('settings.native.hide')}
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!hideNativeNav}
+          className={!hideNativeNav ? `${styles.segment} ${styles.segmentActive}` : styles.segment}
+          onClick={() => props.setHideNativeNav(false)}
+        >
+          {t('settings.native.show')}
+        </button>
       </div>
     </div>
   )

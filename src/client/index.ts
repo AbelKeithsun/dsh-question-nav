@@ -48,6 +48,7 @@ import { en, zh, type QuestionNavKey } from './locales.ts'
 import { extractQuestions } from '../core/nodes.ts'
 import { QUESTION_NAV_SETTINGS_NS } from '../core/align.ts'
 import { jumpToQuestion, type JumpFailureCode, type JumpPorts } from '../core/jump.ts'
+import { applyNativeNavHidden } from './native-nav.ts'
 
 /** Locale namespace this plugin owns. */
 const NS = 'question-nav'
@@ -212,6 +213,8 @@ function createInject(ctx: ClientContext, settings: QuestionNavSettingsControlle
     setAlign: (align) => settings.setAlign(align),
     pageSize: () => settings.getSnapshot().pageSize,
     setPageSize: (pageSize) => settings.setPageSize(pageSize),
+    hideNativeNav: () => settings.getSnapshot().hideNativeNav,
+    setHideNativeNav: (hidden) => settings.setHideNativeNav(hidden),
   }
 }
 
@@ -228,6 +231,20 @@ export function apply(ctx: ClientContext): void {
 
   const settings = new QuestionNavSettingsController()
   const injected = createInject(ctx, settings)
+
+  // The official turn navigator has no host toggle: hide it with one global
+  // style element while the preference says so. Applied from the plugin root
+  // (not the strip) so it holds even with no session selected, and released
+  // with the plugin fiber.
+  ctx.effect(() => {
+    const apply = (): void => { applyNativeNavHidden(settings.getSnapshot().hideNativeNav) }
+    apply()
+    const dispose = settings.subscribe(apply)
+    return () => {
+      dispose()
+      applyNativeNavHidden(false)
+    }
+  }, 'question-nav: built-in navigator visibility')
 
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay',

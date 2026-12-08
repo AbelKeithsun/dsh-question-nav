@@ -16,8 +16,9 @@ import {
   type PageSize,
 } from '../src/core/page-size.ts'
 import { QuestionNavSettingsSchema } from '../src/settings.ts'
+import { DEFAULT_HIDE_NATIVE, HIDE_NATIVE_FIELD } from '../src/core/native-nav.ts'
 
-type Section = { align?: unknown; pageSize?: unknown }
+type Section = { align?: unknown; pageSize?: unknown; hideNativeNav?: unknown }
 
 interface FakeScope {
   snapshot: ConfigFormSnapshot<Section>
@@ -72,6 +73,7 @@ describe('host settings schema', () => {
     }).dict
     expect(dict[ALIGN_FIELD]?.meta?.volatile).toBe(true)
     expect(dict[PAGE_SIZE_FIELD]?.meta?.volatile).toBe(true)
+    expect(dict[HIDE_NATIVE_FIELD]?.meta?.volatile).toBe(true)
   })
 })
 
@@ -88,11 +90,14 @@ describe('QuestionNavSettingsController', () => {
     const controller = new QuestionNavSettingsController()
     expect(controller.getSnapshot().align).toBe('left')
     expect(controller.getSnapshot().pageSize).toBe(DEFAULT_PAGE_SIZE)
+    expect(controller.getSnapshot().hideNativeNav).toBe(DEFAULT_HIDE_NATIVE)
     // Writes are no-ops without a bound scope.
     controller.setAlign('right')
     controller.setPageSize(10)
+    controller.setHideNativeNav(false)
     expect(controller.getSnapshot().align).toBe('left')
     expect(controller.getSnapshot().pageSize).toBe(DEFAULT_PAGE_SIZE)
+    expect(controller.getSnapshot().hideNativeNav).toBe(DEFAULT_HIDE_NATIVE)
   })
 
   it('falls back to the defaults while the section is not ready', () => {
@@ -107,7 +112,9 @@ describe('QuestionNavSettingsController', () => {
     const scope = makeScope(readyScope({ align: 'right' }))
     const controller = new QuestionNavSettingsController()
     controller.attach(makeBinder(scope))
-    expect(controller.getSnapshot()).toEqual({ align: 'right', pageSize: DEFAULT_PAGE_SIZE, overridden: false })
+    expect(controller.getSnapshot()).toEqual({
+      align: 'right', pageSize: DEFAULT_PAGE_SIZE, hideNativeNav: DEFAULT_HIDE_NATIVE, overridden: false,
+    })
 
     const seen: AlignPreference[] = []
     const unsubscribe = controller.subscribe(() => seen.push(controller.getSnapshot().align))
@@ -117,6 +124,15 @@ describe('QuestionNavSettingsController', () => {
     unsubscribe()
     change(scope, readyScope({ align: 'right' }))
     expect(seen).toEqual(['left'])
+  })
+
+  it('reads and writes the built-in-navigator visibility', () => {
+    const scope = makeScope(readyScope({ align: 'left', pageSize: 5, hideNativeNav: false }))
+    const controller = new QuestionNavSettingsController()
+    controller.attach(makeBinder(scope))
+    expect(controller.getSnapshot().hideNativeNav).toBe(false)
+    controller.setHideNativeNav(true)
+    expect(scope.setCalls).toContainEqual([HIDE_NATIVE_FIELD, true])
   })
 
   it('reads the accepted page size on attach and notifies on change', () => {
@@ -153,7 +169,9 @@ describe('QuestionNavSettingsController', () => {
     const scope = makeScope(readyScope({ align: 'left' }, { align: 'left' }))
     const controller = new QuestionNavSettingsController()
     controller.attach(makeBinder(scope))
-    expect(controller.getSnapshot()).toEqual({ align: 'left', pageSize: DEFAULT_PAGE_SIZE, overridden: true })
+    expect(controller.getSnapshot()).toEqual({
+      align: 'left', pageSize: DEFAULT_PAGE_SIZE, hideNativeNav: DEFAULT_HIDE_NATIVE, overridden: true,
+    })
 
     const scopeB = makeScope(readyScope({ pageSize: 5 }, { pageSize: 5 }))
     const controllerB = new QuestionNavSettingsController()

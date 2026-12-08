@@ -22,6 +22,9 @@ import {
   DEFAULT_PAGE_SIZE, PAGE_SIZE_FIELD, PAGE_SIZE_OPTIONS,
   type PageSize,
 } from '../core/page-size.ts'
+import {
+  DEFAULT_HIDE_NATIVE, HIDE_NATIVE_FIELD,
+} from '../core/native-nav.ts'
 
 /** Narrow a raw section value to the anchor field. */
 function isAlignPreference(value: unknown): value is AlignPreference {
@@ -43,6 +46,7 @@ export type SettingsScopeBinderLike = ConfigForm<QuestionNavSection>
 export interface QuestionNavSection {
   align?: unknown
   pageSize?: unknown
+  hideNativeNav?: unknown
 }
 
 /** Snapshot consumed by the strip and the settings rows. */
@@ -51,6 +55,8 @@ export interface QuestionNavSettingsState {
   align: AlignPreference
   /** Last accepted page size (default while the scope is absent/loading). */
   pageSize: PageSize
+  /** Whether to hide DSH's own turn navigator. */
+  hideNativeNav: boolean
   /** Whether the user layer overrides the composition default. */
   overridden: boolean
 }
@@ -60,7 +66,12 @@ export class QuestionNavSettingsController {
   private scope: ConfigForm<QuestionNavSection> | undefined
   private readonly listeners = new Set<() => void>()
   private unsubscribe: () => void = () => {}
-  private state: QuestionNavSettingsState = { align: DEFAULT_ALIGN, pageSize: DEFAULT_PAGE_SIZE, overridden: false }
+  private state: QuestionNavSettingsState = {
+    align: DEFAULT_ALIGN,
+    pageSize: DEFAULT_PAGE_SIZE,
+    hideNativeNav: DEFAULT_HIDE_NATIVE,
+    overridden: false,
+  }
 
   /**
    * Bind the namespace form once the settings surface is present. Called
@@ -77,6 +88,7 @@ export class QuestionNavSettingsController {
       if (this.scope === undefined) return
       const next = this.derive(this.scope.getSnapshot())
       if (next.align === this.state.align && next.pageSize === this.state.pageSize
+        && next.hideNativeNav === this.state.hideNativeNav
         && next.overridden === this.state.overridden) return
       this.state = next
       for (const listener of this.listeners) listener()
@@ -92,7 +104,11 @@ export class QuestionNavSettingsController {
       pageSize: snapshot.status === 'ready' && isPageSize(snapshot.value?.pageSize)
         ? snapshot.value.pageSize
         : DEFAULT_PAGE_SIZE,
-      overridden: user !== undefined && (user.align !== undefined || user.pageSize !== undefined),
+      hideNativeNav: snapshot.status === 'ready' && typeof snapshot.value?.hideNativeNav === 'boolean'
+        ? snapshot.value.hideNativeNav
+        : DEFAULT_HIDE_NATIVE,
+      overridden: user !== undefined
+        && (user.align !== undefined || user.pageSize !== undefined || user.hideNativeNav !== undefined),
     }
   }
 
@@ -123,5 +139,11 @@ export class QuestionNavSettingsController {
   setPageSize(pageSize: PageSize): void {
     if (this.scope === undefined) return
     void this.scope.set(PAGE_SIZE_FIELD, pageSize)
+  }
+
+  /** Route the built-in-navigator visibility choice to the Host document. */
+  setHideNativeNav(hidden: boolean): void {
+    if (this.scope === undefined) return
+    void this.scope.set(HIDE_NATIVE_FIELD, hidden)
   }
 }

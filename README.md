@@ -85,6 +85,10 @@ Plugin settings (rail alignment + dots per page):
   row, checkpoint, or push frame.
 - **Narrow-column policy**: below a 700 px conversation column the rail hides
   instead of covering the transcript and its scrollbar.
+- **Built-in navigator switch**: a third setting hides DSH's own right-edge
+  turn navigator — the plugin injects one global, locale-aware `display:none`
+  rule and removes it again when you choose Show — so the two rails never
+  overlap.
 - **Paged overflow**: when many dots don't fit the 60% band, the native
   scrollbar is hidden and two small triangle buttons in the dot style appear —
   **▲ above the dot queue and ▼ below it** — each click revealing the next

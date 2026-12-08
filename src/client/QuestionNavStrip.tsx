@@ -93,6 +93,10 @@ export interface QuestionNavInjected {
   pageSize: () => PageSize
   /** Persist a new page size. */
   setPageSize: (pageSize: PageSize) => void
+  /** Whether DSH's own turn navigator is hidden. */
+  hideNativeNav: () => boolean
+  /** Persist the built-in navigator visibility choice. */
+  setHideNativeNav: (hidden: boolean) => void
 }
 
 type ComponentProps = PropsRuntime<'shell.overlay'> & QuestionNavInjected & PropsLocale<'question-nav'>
