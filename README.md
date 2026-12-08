@@ -57,9 +57,34 @@ Plugin settings (rail alignment + dots per page):
   **context cards** (same surface, narrower, fewer lines) that light up on
   hover to show they are clickable too. **Clicking any card jumps to that
   question** exactly like clicking its dot.
-- **Click**: jumps to that question. Only then does the jump loop page the
-  window (`loadOlder()`) to bring that specific page into view — never the
-  whole history up front.
+- **Click**: jumps to that question. Each dot carries its turn's
+  `turn/start` seq, so the jump loads through that anchor in **one request**
+  (`loadThrough`) instead of paging blindly; a newer click aborts the older
+  jump. If the one-shot load fails, the loop falls back to incremental
+  `loadOlder()` paging — never the whole history up front.
+- **Virtualized fixed-pitch band**: only the dots inside the 60% viewport
+  (plus a small overscan and the hovered magnification window) are mounted, so
+  a 500-question session keeps a few dozen buttons in the DOM. The dots sit on
+  a fixed 14 px pitch with an exact spacer height, so scroll geometry and the
+  ▲/▼ paging stay identical.
+- **Reader marker that follows**: the active dot is resolved with one
+  `elementsFromPoint` hit test per frame instead of scanning every rendered
+  row. When the marker would leave the band, the band — never the transcript —
+  scrolls it back into view, and only while the pointer is outside the rail.
+- **Viewport-clamped cascade**: the five-card cascade is measured after each
+  hover and clamped into the viewport, so a dot near the top or bottom edge
+  never pushes its cards off-screen.
+- **Loaded-window awareness**: dots whose question is outside the loaded chat
+  window are dimmed (clicking them pages history first); dots in the window
+  keep full contrast.
+- **Keyboard and ARIA**: dots expose `aria-current`/`aria-busy`, and the
+  cascade cards are focusable — `Enter`/`Space` jumps exactly like a click.
+- **Payload discipline**: the `questionIndex` projection is excluded from
+  Session-list summaries (`wire.summary: false`) and each question's text is
+  bounded to 4,000 characters, so a pasted document cannot inflate every list
+  row, checkpoint, or push frame.
+- **Narrow-column policy**: below a 700 px conversation column the rail hides
+  instead of covering the transcript and its scrollbar.
 - **Paged overflow**: when many dots don't fit the 60% band, the native
   scrollbar is hidden and two small triangle buttons in the dot style appear —
   **▲ above the dot queue and ▼ below it** — each click revealing the next
@@ -74,7 +99,8 @@ Plugin settings (rail alignment + dots per page):
 
 ## Requirements
 
-- DeepSeek Harness Web GUI (a runnable DSH profile; the `dsh` CLI).
+- DeepSeek Harness Web GUI on the **DSH 0.2.x** line (built against the
+  `0.2.2-rc.5` SDK packages; a runnable DSH profile with the `dsh` CLI).
 - Node.js `>= 20` (matches the DSH SDK peer range).
 
 ## Which version to install
@@ -84,43 +110,35 @@ matches the DSH build your GUI runs on:
 
 | npm dist-tag | Version | Targets the DSH | Status |
 |---|---|---|---|
-| `latest` | `0.7.x` | `0.1.1-rc.1` SDK line | **Stable** — recommended for everyday use |
-| `alpha` | `0.8.0-alpha.x` | `0.1.2-alpha.2` SDK line | **Alpha** — for the Alpha GUI build |
+| `latest` | `0.9.x` | `0.2.2-rc.5` SDK line (DSH 0.2.x) | **Stable** — current builds |
+| `alpha` | `0.8.0-alpha.x` | `0.1.2-alpha.2` SDK line | Legacy Alpha line |
+| — (pin) | `0.7.8` | `0.1.1-rc.1` SDK line | Legacy stable line |
 
-- **Most users install the `latest` (stable) line** — it tracks the stable DSH
-  release and is safe for daily use.
-- **Running the DSH Alpha GUI (`0.1.2-alpha.2`)?** Install the `alpha`
-  dist-tag instead. The stable build reads a chat snapshot API
-  (`session.getSnapshot().chat`) that was **removed** in the Alpha SDK; the
-  `alpha` build reads the live chat through the new conversation service
-  instead. Installing the stable line on an Alpha GUI would leave the strip
-  degraded (projection-only dots).
-- **Not sure which DSH build you have?** Check the version in your GUI / with
-  `dsh --version`; if it reports `0.1.1-rc.x`, use `latest`; if it reports
-  `0.1.2-alpha.x`, use `alpha`.
+- **Most users install `latest`** — it targets the current DSH 0.2.x line and
+  reads the live chat through the `uiConversation` service, jumping with
+  `session.loadThrough(turnSeq)`.
+- **Still on DSH `0.1.1-rc.x`?** Pin `0.7.8`; the 0.9.x build targets APIs
+  that line does not have.
+- **On the `0.1.2-alpha.2` Alpha GUI?** Pin `0.8.0-alpha.1` (the `alpha` tag).
+- **Not sure which DSH build you have?** Check the version in your GUI or with
+  `dsh --version`.
 
 ## Install
 
 Install the prebuilt package from npm and add it to a profile. **Use the
 dist-tag that matches your DSH build** (see above):
 
-**Stable line (DSH `0.1.1-rc.1`, most users):**
+**Current line (DSH 0.2.x, most users):**
 
 ```sh
-dsh plugin --profile web add @luziyang2026/dsh-question-nav        # latest → 0.7.x
+dsh plugin --profile web add @luziyang2026/dsh-question-nav        # latest → 0.9.x
 ```
 
-**Alpha line (DSH `0.1.2-alpha.2` GUI):**
+Legacy builds, pin explicitly:
 
 ```sh
-dsh plugin --profile web add @luziyang2026/dsh-question-nav@alpha  # alpha → 0.8.0-alpha.x
-```
-
-If you prefer a specific version, pin it explicitly:
-
-```sh
-dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.7.7        # stable pin
-dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.8.0-alpha.0 # alpha pin
+dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.7.8         # DSH 0.1.1-rc.x
+dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.8.0-alpha.1 # DSH 0.1.2-alpha.2
 ```
 
 Then restart the DSH Web GUI to load the new bundle.

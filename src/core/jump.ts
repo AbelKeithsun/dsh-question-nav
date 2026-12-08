@@ -21,6 +21,8 @@ export interface JumpPorts {
   snapshot: () => JumpSnapshot | undefined
   /** Expand the window backwards; rejects/throws on failure. */
   loadOlder: () => Promise<void>
+  /** Load history through a seq in one request (DSH 0.2.x); optional. */
+  loadThrough?: (seq: number) => Promise<void>
   /** True while the chat view is active (a `[data-chat-flow]` is mounted). */
   isViewActive: () => boolean
   /** Find the DOM row for a chat anchor key; null when not rendered. */
@@ -53,6 +55,10 @@ export interface JumpOptions {
   rowWaitMs?: number
   /** Poll interval for state transitions (loadingOlder / openState). */
   pollMs?: number
+  /** `turn/start` seq of the target question: one-shot loadThrough anchor. */
+  turnSeq?: number
+  /** Aborted when a newer jump supersedes this one. */
+  signal?: AbortSignal
 }
 
 const DEFAULTS = {
@@ -93,11 +99,26 @@ export async function jumpToQuestion(ports: JumpPorts, key: string, options: Jum
 
   if (!ports.isViewActive()) return fail('VIEW_INACTIVE')
 
+  const aborted = (): boolean => cfg.signal?.aborted === true
+  if (aborted()) return { ok: false, code: 'TIMEOUT' }
+
   const deadline = ports.now() + cfg.totalTimeoutMs
   let pages = 0
 
+  // Preferred path (DSH 0.2.x): the projection records the turn's
+  // `turn/start` seq, and loadThrough pages exactly to it in one request.
+  if (cfg.turnSeq !== undefined && ports.loadThrough !== undefined) {
+    try {
+      await ports.loadThrough(cfg.turnSeq)
+    } catch {
+      // Fall through to the incremental loop below.
+    }
+    if (aborted()) return { ok: false, code: 'TIMEOUT' }
+  }
+
   // Phase 1: page older until the key appears in the loaded window.
   while (true) {
+    if (aborted()) return { ok: false, code: 'TIMEOUT' }
     const snap = ports.snapshot()
     if (snap === undefined) return fail('VIEW_INACTIVE')
     const rows = renderable(snap.rows)
@@ -126,6 +147,7 @@ export async function jumpToQuestion(ports: JumpPorts, key: string, options: Jum
   // Phase 2: wait for the row to render, then scroll. Fall back if hidden.
   const waitedFor = async (rowKey: string): Promise<HTMLElement | null> => {
     for (let waited = 0; waited <= cfg.rowWaitMs; waited += cfg.pollMs) {
+      if (aborted()) return null
       if (!ports.isViewActive()) return null
       const row = ports.findRow(rowKey)
       if (row !== null) return row

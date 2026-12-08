@@ -12,8 +12,8 @@ import {
   questionKey,
 } from '../src/core/turn-dots.ts'
 
-function entry(turn: number, id: string, seq: number, text = `q-${id}`): QuestionEntry {
-  return { turn, id, seq, time: seq * 10, text }
+function entry(turn: number, id: string, seq: number, text = `q-${id}`, turnSeq = Math.max(0, seq - 1)): QuestionEntry {
+  return { turn, turnSeq, id, seq, time: seq * 10, text }
 }
 
 function live(key: string, anchorSeq: number, text = 'live'): QuestionNode {

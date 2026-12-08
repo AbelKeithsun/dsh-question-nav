@@ -28,6 +28,8 @@ export function questionKey(id: unknown): string {
 export interface TurnDot {
   /** Owning turn number; null for live questions the projection has not seen. */
   readonly turn: number | null
+  /** Seq of the owning turn's `turn/start`; null for unprojected live questions. */
+  readonly turnSeq: number | null
   /** Jump anchor: the chat key of the turn's FIRST question. */
   readonly key: string
   /** Anchor seq of the first question (ordering + jump target). */
@@ -72,6 +74,7 @@ export function groupQuestionsByTurn(entries: readonly QuestionEntry[]): TurnDot
     }
     dots.push({
       turn: entry.turn,
+      turnSeq: entry.turnSeq,
       key,
       anchorSeq: entry.seq,
       time: entry.time,
@@ -106,6 +109,7 @@ export function mergeLiveQuestions(
     if (known.has(question.key)) continue
     extras.push({
       turn: null,
+      turnSeq: null,
       key: question.key,
       anchorSeq: question.anchorSeq,
       time: question.time,

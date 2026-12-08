@@ -14,24 +14,39 @@
  * questions not yet recorded by the projection are merged on top so a
  * just-sent question appears immediately.
  *
+ * The loaded chat window comes from the `uiConversation` service's `chat`
+ * target (DSH 0.2.x removed `session.getSnapshot().chat`); jumps use
+ * `session.loadThrough(turnSeq)` so a far question loads in one request
+ * instead of paging blindly. A newer jump aborts the older one.
+ *
  * Failure policy: nothing here throws at apply time — an external plugin must
  * never take the GUI down.
  */
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
+import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
+// Type-only: pulls the sessions service merge (ctx.sessions).
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+// Type-only: pulls the slots service merge (ctx.slots).
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls ui-layout's SlotMap merge ('shell.overlay').
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the settings shell's SlotMap merge ('settings.plugins.tab')
-// and the ctx.settingsScope Context merge.
+// and the ctx.configForms Context merge.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { SettingsScopeBinder } from '@deepseek-ai/dsh-client-ui-settings/client'
+// Type-only: pulls the session standard props (props.useSessions).
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+// Type-only: pulls the conversation service (ctx.uiConversation) whose 'chat'
+// target carries the live chat window this plugin reads on 0.2.x.
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { QuestionNavStrip, type ObservableFace, type QuestionNavInjected } from './QuestionNavStrip.tsx'
 import { QuestionNavSettingsTab } from './QuestionNavSettingsTab.tsx'
-import { QuestionNavSettingsController } from './settings.ts'
+import { QuestionNavSettingsController, type QuestionNavSection } from './settings.ts'
 import { en, zh, type QuestionNavKey } from './locales.ts'
 import { extractQuestions } from '../core/nodes.ts'
+import { QUESTION_NAV_SETTINGS_NS } from '../core/align.ts'
 import { jumpToQuestion, type JumpFailureCode, type JumpPorts } from '../core/jump.ts'
 
 /** Locale namespace this plugin owns. */
@@ -44,8 +59,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-/** Services required by this plugin. */
-export const inject = ['slots', 'locale', 'sessions']
+/**
+ * Services required by this plugin. `uiConversation` supplies the loaded chat
+ * window (its `chat` target); Cordis forbids reading an undeclared service.
+ */
+export const inject = ['slots', 'locale', 'sessions', 'uiConversation']
 
 /** Single-instance guard: a duplicated client injection must not mount twice. */
 declare global {
@@ -63,6 +81,46 @@ function releaseApply(): void {
   globalThis.__dshQuestionNavApplied = undefined
 }
 
+/** Minimal shape of a live chat window node (structural, not SDK-bound). */
+interface ChatNodeLike {
+  key: string
+  anchorSeq: number
+  visibility?: string
+  kind?: string
+  data?: unknown
+}
+
+/** The conversation service's 'chat' target — ObservableSnapshot<ChatSnapshot>. */
+interface ChatSourceLike {
+  getSnapshot(): { nodes: { values(): Iterable<ChatNodeLike> } } | undefined
+  subscribe(listener: () => void): () => void
+}
+
+/**
+ * The live chat-window snapshot for a session, resolved through the
+ * conversation service (`uiConversation.binding(id).target('chat')`) — the
+ * 0.2.x replacement for `session.getSnapshot().chat`. Undefined when the
+ * session is not bound or the conversation service/target is absent
+ * (headless); the strip then shows projection dots only.
+ */
+function chatSourceOf(ctx: ClientContext, sessionId: SessionId): ChatSourceLike | undefined {
+  if (ctx.sessions.binding(sessionId) === undefined) return undefined
+  // Structural (the 'chat' target is declared by the chat view package, which
+  // this plugin does not depend on): the conversation service exposes target
+  // snapshots by key.
+  const conversation = ctx.uiConversation as unknown as {
+    binding(id: SessionId): { target(key: string): ChatSourceLike | undefined }
+  }
+  try {
+    return conversation.binding(sessionId).target('chat')
+  } catch {
+    return undefined
+  }
+}
+
+/** One in-flight jump per session; a newer request aborts the older one. */
+const inFlightJumps = new Map<SessionId, AbortController>()
+
 /** Map the session snapshot to the jump-loop port surface. */
 function jumpPortsFor(ctx: ClientContext, sessionId: SessionId): JumpPorts {
   return {
@@ -74,13 +132,18 @@ function jumpPortsFor(ctx: ClientContext, sessionId: SessionId): JumpPorts {
         openState: snap.openState,
         hasMore: snap.hasMore,
         loadingOlder: snap.loadingOlder,
-        rows: snap.chat.nodes.values(),
+        rows: chatSourceOf(ctx, sessionId)?.getSnapshot()?.nodes.values() ?? [],
       }
     },
     loadOlder: async () => {
       const binding = ctx.sessions.binding(sessionId)
       if (binding === undefined) throw new Error('session unavailable')
       await binding.session.loadOlder()
+    },
+    loadThrough: async (seq) => {
+      const binding = ctx.sessions.binding(sessionId)
+      if (binding === undefined) throw new Error('session unavailable')
+      await binding.session.loadThrough(seq as SessionSeq)
     },
     isViewActive: () => document.querySelector('[data-chat-flow]') !== null,
     findRow: (key: string) => {
@@ -112,25 +175,37 @@ function questionProjectionOf(ctx: ClientContext, sessionId: SessionId): Observa
 function createInject(ctx: ClientContext, settings: QuestionNavSettingsController): QuestionNavInjected {
   return {
     readQuestions: (sessionId) => {
-      const snap = ctx.sessions.binding(sessionId)?.session.getSnapshot()
-      if (snap === undefined) return []
-      return extractQuestions(snap.chat.nodes.values())
+      const nodes = chatSourceOf(ctx, sessionId)?.getSnapshot()?.nodes.values() ?? []
+      return extractQuestions(nodes)
     },
     subscribeList: (cb) => ctx.sessions.list.subscribe(cb),
     subscribeContent: (sessionId, cb) => {
+      // The live chat window is the content feed; fall back to the session
+      // stream when the conversation target is not available.
+      const source = chatSourceOf(ctx, sessionId)
+      if (source !== undefined) return source.subscribe(cb)
       const binding = ctx.sessions.binding(sessionId)
       if (binding === undefined) return () => {}
       return binding.session.subscribe(cb)
     },
     questionProjection: (sessionId) => questionProjectionOf(ctx, sessionId),
-    jump: (sessionId, key) => {
+    jump: (sessionId, key, turnSeq) => {
+      inFlightJumps.get(sessionId)?.abort()
+      const controller = new AbortController()
+      inFlightJumps.set(sessionId, controller)
       const ports = jumpPortsFor(ctx, sessionId)
       ports.report = (code: JumpFailureCode) => {
+        if (controller.signal.aborted) return
         // Surface the failure through the component via a DOM event the
         // strip listens for; simplest reliable cross-boundary channel here.
         window.dispatchEvent(new CustomEvent('question-nav:jump-failed', { detail: code }))
       }
-      void jumpToQuestion(ports, key)
+      void jumpToQuestion(ports, key, {
+        signal: controller.signal,
+        turnSeq: turnSeq ?? undefined,
+      }).finally(() => {
+        if (inFlightJumps.get(sessionId) === controller) inFlightJumps.delete(sessionId)
+      })
     },
     align: () => settings.getSnapshot().align,
     subscribeSettings: (cb) => settings.subscribe(cb),
@@ -163,10 +238,10 @@ export function apply(ctx: ClientContext): void {
   }, QuestionNavStrip))
 
   // The settings surface is optional and may apply after this plugin, so the
-  // namespace binds and the settings page mounts in a fiber that waits for
-  // it. Without it the strip simply keeps the default left alignment.
-  ctx.inject(['settingsScope'], (scopeCtx) => {
-    settings.attach(scopeCtx.get('settingsScope') as SettingsScopeBinder)
+  // namespace form binds and the settings page mounts in a fiber that waits
+  // for it. Without it the strip simply keeps the default left alignment.
+  ctx.inject(['configForms'], (scopeCtx) => {
+    settings.attach(scopeCtx.configForms.get<QuestionNavSection>(QUESTION_NAV_SETTINGS_NS))
     ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
       name: 'settings.plugins.tab',
       id: 'question-nav',

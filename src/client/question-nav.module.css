@@ -66,7 +66,9 @@
 }
 
 .dot {
-  flex: none;
+  position: absolute;
+  left: 50%;
+  margin-left: -4px;
   pointer-events: auto;
   width: 8px;
   height: 8px;
@@ -77,6 +79,16 @@
   cursor: pointer;
   transition: transform 120ms ease, background 120ms ease;
 }
+/* A dot whose question is outside the loaded chat window: clicking it pages
+   history first. Dimmed, but the hovered/current states keep full contrast. */
+.dotUnloaded {
+  opacity: 0.5;
+}
+.dotUnloaded.focused,
+.dotUnloaded.current {
+  opacity: 1;
+}
+
 /* Scale is driven by the focus model through an inline transform; this only
    colors the hovered (selected) dot instantly, before React applies it. */
 .dot:hover {
@@ -156,10 +168,11 @@
 /* The centered group: dot column, centered together (the list's auto
    margins center it when short; it scrolls as a unit when tall). */
 .dots {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  /* Virtualized: dots are absolutely positioned on a fixed pitch; the
+     component sets the container height to the full (unrendered) list so the
+     band's scroll geometry stays exact. */
+  position: relative;
+  width: 100%;
 }
 
 /* Paging triangles (▲ above the dot queue, ▼ below), styled like the dots:

@@ -5,7 +5,7 @@
  * document.
  */
 import { describe, expect, it } from 'vitest'
-import type { SettingsScopeSnapshot, SettingsScopeSpec } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { QuestionNavSettingsController, type SettingsScopeBinderLike } from '../src/client/settings.ts'
 import {
   ALIGN_FIELD, ALIGN_OPTIONS, DEFAULT_ALIGN, QUESTION_NAV_SETTINGS_NS,
@@ -19,38 +19,37 @@ import {
 type Section = { align?: unknown; pageSize?: unknown }
 
 interface FakeScope {
-  snapshot: SettingsScopeSnapshot<Section>
+  snapshot: ConfigFormSnapshot<Section>
   listeners: Set<() => void>
   setCalls: Array<[string, unknown]>
 }
 
-function readyScope(value: Section, user: Section | undefined = undefined): SettingsScopeSnapshot<Section> {
-  return { status: 'ready', value, base: undefined, user, revision: 1, writable: true, mode: 'host' }
+function readyScope(value: Section, user: Section | undefined = undefined): ConfigFormSnapshot<Section> {
+  return { status: 'ready', value, base: undefined, user, revision: 1, writable: true }
 }
 
-function makeScope(snapshot: SettingsScopeSnapshot<Section>): FakeScope {
+function makeScope(snapshot: ConfigFormSnapshot<Section>): FakeScope {
   return { snapshot, listeners: new Set(), setCalls: [] }
 }
 
 function makeBinder(scope: FakeScope): SettingsScopeBinderLike {
   return {
-    bind: <T>(_spec: SettingsScopeSpec<T>) => ({
-      getSnapshot: () => scope.snapshot as unknown as SettingsScopeSnapshot<T>,
-      subscribe: (listener: () => void) => {
-        scope.listeners.add(listener)
-        return () => { scope.listeners.delete(listener) }
-      },
-      set: (field, value) => {
-        scope.setCalls.push([field, value])
-        return Promise.resolve()
-      },
-      unset: () => Promise.resolve(),
-    }),
-  }
+    getSnapshot: () => scope.snapshot,
+    subscribe: (listener: () => void) => {
+      scope.listeners.add(listener)
+      return () => { scope.listeners.delete(listener) }
+    },
+    set: (field: string, value: unknown) => {
+      scope.setCalls.push([field, value])
+      return Promise.resolve(true)
+    },
+    unset: () => Promise.resolve(true),
+    mutate: () => Promise.resolve(true),
+  } as ConfigForm<Section>
 }
 
 /** Simulate a Host-side change: replace the snapshot and notify subscribers. */
-function change(scope: FakeScope, snapshot: SettingsScopeSnapshot<Section>): void {
+function change(scope: FakeScope, snapshot: ConfigFormSnapshot<Section>): void {
   scope.snapshot = snapshot
   for (const listener of scope.listeners) listener()
 }
@@ -59,7 +58,7 @@ describe('core/align', () => {
   it('exposes the left/right options and defaults to left', () => {
     expect(ALIGN_OPTIONS).toEqual(['left', 'right'])
     expect(DEFAULT_ALIGN).toBe('left')
-    expect(QUESTION_NAV_SETTINGS_NS).toBe('question-nav')
+    expect(QUESTION_NAV_SETTINGS_NS).toBe('dsh-question-nav')
     expect(ALIGN_FIELD).toBe('align')
   })
 })
@@ -85,7 +84,7 @@ describe('QuestionNavSettingsController', () => {
   })
 
   it('falls back to the defaults while the section is not ready', () => {
-    const scope = makeScope({ status: 'loading', value: undefined, base: undefined, user: undefined, revision: undefined, writable: true, mode: 'host' })
+    const scope = makeScope({ status: 'loading', value: undefined, base: undefined, user: undefined, revision: undefined, writable: true })
     const controller = new QuestionNavSettingsController()
     controller.attach(makeBinder(scope))
     expect(controller.getSnapshot().align).toBe(DEFAULT_ALIGN)

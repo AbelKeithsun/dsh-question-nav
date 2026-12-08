@@ -47,8 +47,26 @@
   四张是干净的**上下文卡**（同背景、更窄、行数更少），hover 时会亮起、
   明示它们同样可以点击。**点击任意卡片即跳转到对应提问**，与点击圆点
   效果一致。
-- **点击**：跳转到该提问；只有这时跳转循环才 `loadOlder()` 扩窗，把**那一页**
-  带进视图——绝不会一次性展开整个历史。
+- **点击**：跳转到该提问。每个圆点都带着所属轮的 `turn/start` seq，跳转时用
+  `loadThrough` **一次定向加载**到该位置，而不是盲目逐页翻；新的点击会中止
+  旧的跳转。一次加载失败时回退到 `loadOlder()` 增量翻页——绝不会一次性展开
+  整个历史。
+- **固定间距虚拟化**：60% 视口内的圆点（外加少量 overscan 与悬停放大窗口）
+  才会挂载，500 个提问的会话也只保留几十个按钮；圆点固定 14px 间距、容器高度
+  按完整列表撑开，滚动几何与 ▲/▼ 分页完全不变。
+- **阅读位置跟随**：每帧只做一次 `elementsFromPoint` 命中测试（不再扫描所有
+  已渲染行）来定位当前圆点；标记要离开可视带时，滚动的是**点列**（绝不滚动
+  对话），且仅在指针不在导航条上时生效。
+- **级联卡片视口收边**：每次悬停后测量 5 张卡的总高度并夹进视口，靠近顶部/
+  底部的圆点不会把卡片顶出屏幕。
+- **已加载窗口感知**：问题不在当前已加载聊天窗口内的圆点会变暗（点击会先
+  翻历史），窗口内的圆点保持全对比度。
+- **键盘与 ARIA**：圆点暴露 `aria-current` / `aria-busy`；级联卡片可获得焦点，
+  `Enter` / `Space` 与点击等效。
+- **数据体积约束**：`questionIndex` 投影不进入会话列表摘要
+  （`wire.summary: false`），单条提问文本上限 4,000 字符——粘贴长文档也不会
+  撑大每一行列表、checkpoint 或推送帧。
+- **窄列策略**：对话栏宽度小于 700px 时整条隐藏，而不是压住对话内容和滚动条。
 - **分页式溢出**：圆点太多超出 60% 限高时，原生滚动条被隐藏，点列上下会出现
   两个与圆点同风格的三角按钮——**队列上方 ▲、队列下方 ▼**——每次点击翻出
   下一页隐藏圆点，新翻出的圆点会带一个简短的逐个点弹入动画作为点击反馈。
@@ -60,7 +78,8 @@
 
 ## 环境要求
 
-- DeepSeek Harness Web GUI（可运行的 DSH profile；需要 `dsh` CLI）。
+- DeepSeek Harness Web GUI，**DSH 0.2.x** 线（按 `0.2.2-rc.5` SDK 构建；可运行的
+  DSH profile，需要 `dsh` CLI）。
 - Node.js `>= 20`（与 DSH SDK peer 范围一致）。
 
 ## 选择哪个版本
@@ -69,38 +88,31 @@
 
 | npm dist-tag | 版本 | 适配的 DSH | 状态 |
 |---|---|---|---|
-| `latest` | `0.7.x` | `0.1.1-rc.1` SDK 线 | **稳定版** —— 日常使用推荐 |
-| `alpha` | `0.8.0-alpha.x` | `0.1.2-alpha.2` SDK 线 | **Alpha 版** —— 适配 Alpha GUI |
+| `latest` | `0.9.x` | `0.2.2-rc.5` SDK 线（DSH 0.2.x） | **稳定版** —— 当前构建 |
+| `alpha` | `0.8.0-alpha.x` | `0.1.2-alpha.2` SDK 线 | 旧 Alpha 线 |
+| —（锁版） | `0.7.8` | `0.1.1-rc.1` SDK 线 | 旧稳定线 |
 
-- **绝大多数用户装 `latest`（稳定版）**：跟随 DSH 稳定版发布线，日常使用安全。
-- **你的 GUI 是 DSH Alpha 版（`0.1.2-alpha.2`）？** 请改用 `alpha` dist-tag。
-  稳定版读取的是 `session.getSnapshot().chat` 这个 chat 快照 API，它在 Alpha SDK
-  中**已被移除**；`alpha` 版改为通过新的 conversation 服务读取实时对话。若在 Alpha
-  GUI 上装稳定版，导航条会降级（只剩投影圆点）。
-- **不确定自己是什么 DSH 构建？** 在 GUI 里或 `dsh --version` 看版本号：`0.1.1-rc.x`
-  用 `latest`；`0.1.2-alpha.x` 用 `alpha`。
+- **绝大多数用户装 `latest`**：它面向当前 DSH 0.2.x，通过 `uiConversation` 服务
+  读取实时对话，并用 `session.loadThrough(turnSeq)` 一次加载到目标轮次。
+- **仍在使用 DSH `0.1.1-rc.x`？** 锁 `0.7.8`；0.9.x 用到的 API 那条线没有。
+- **在 `0.1.2-alpha.2` Alpha GUI 上？** 锁 `0.8.0-alpha.1`（`alpha` 标签）。
+- **不确定自己是什么 DSH 构建？** 在 GUI 里或 `dsh --version` 看版本号。
 
 ## 安装
 
 从 npm 装预构建包并加进 profile。**请使用与你的 DSH 构建匹配的 dist-tag**（见上）：
 
-**稳定版（DSH `0.1.1-rc.1`，大多数用户）：**
+**当前线（DSH 0.2.x，大多数用户）：**
 
 ```sh
-dsh plugin --profile web add @luziyang2026/dsh-question-nav        # latest → 0.7.x
+dsh plugin --profile web add @luziyang2026/dsh-question-nav        # latest → 0.9.x
 ```
 
-**Alpha 版（DSH `0.1.2-alpha.2` GUI）：**
+旧构建请显式锁版：
 
 ```sh
-dsh plugin --profile web add @luziyang2026/dsh-question-nav@alpha  # alpha → 0.8.0-alpha.x
-```
-
-如需锁定具体版本，可显式指定：
-
-```sh
-dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.7.7        # 稳定版锁版
-dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.8.0-alpha.0 # Alpha 锁版
+dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.7.8         # DSH 0.1.1-rc.x
+dsh plugin --profile web add @luziyang2026/dsh-question-nav@0.8.0-alpha.1 # DSH 0.1.2-alpha.2
 ```
 
 然后重启 DSH Web GUI 以加载新 bundle。

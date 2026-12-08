@@ -5,11 +5,15 @@
  * the fold never sees transport or storage.
  */
 import { describe, expect, it } from 'vitest'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import {
   questionIndexProjectionDefinition as unit,
   type QuestionIndexState,
 } from '../src/projection.ts'
+
+/** Minimal header fixture: the fold's `init` never reads it. */
+const header = { id: 'sess-1', createdAt: 0 } as unknown as SessionHeader
+const inherited: SessionLogOffset = 0 as SessionLogOffset
 
 function turnStart(turn: number, seq: number): SessionEvent {
   return { type: 'turn/start', seq, time: seq * 10, data: { turn } } as SessionEvent
@@ -34,20 +38,20 @@ function question(seq: number, id: string, text: string, over: {
 }
 
 function fold(events: readonly SessionEvent[]): QuestionIndexState {
-  let state: QuestionIndexState = unit.init()
+  let state: QuestionIndexState = unit.init(header, inherited)
   for (const event of events) state = unit.apply(state, event)
   return state
 }
 
 describe('questionIndex projection fold', () => {
   it('init produces an empty index at turn 0', () => {
-    expect(unit.init()).toEqual({ turn: 0, questions: [] })
+    expect(unit.init(header, inherited)).toEqual({ turn: 0, turnSeq: 0, questions: [] })
   })
 
   it('records an append-origin user question with its turn', () => {
     const state = fold([turnStart(1, 4), question(7, 'msg-1', 'hello')])
     expect(state.questions).toEqual([
-      { turn: 1, id: 'msg-1', seq: 7, time: 70, text: 'hello' },
+      { turn: 1, turnSeq: 4, id: 'msg-1', seq: 7, time: 70, text: 'hello' },
     ])
   })
 
@@ -102,9 +106,16 @@ describe('questionIndex projection fold', () => {
     expect(next).toBe(state)
   })
 
-  it('returns the same reference for a repeated turn number', () => {
+  it('returns the same reference for an identical turn boundary', () => {
     const state = fold([turnStart(1, 4)])
-    expect(unit.apply(state, turnStart(1, 9))).toBe(state)
+    expect(unit.apply(state, turnStart(1, 4))).toBe(state)
+  })
+
+  it('re-anchors a retried turn number to the newest turn/start seq', () => {
+    const state = fold([turnStart(1, 4)])
+    const next = unit.apply(state, turnStart(1, 9))
+    expect(next.turnSeq).toBe(9)
+    expect(next.questions).toBe(state.questions)
   })
 
   it('returns the same reference for filtered-out messages', () => {
@@ -130,6 +141,18 @@ describe('questionIndex projection fold', () => {
   it('wire view exposes exactly the question list', () => {
     const state = fold([turnStart(1, 4), question(7, 'a', 'real')])
     expect(unit.wire.view(state)).toEqual(state.questions)
+  })
+
+  it('is excluded from Session summaries (list payload discipline)', () => {
+    expect(unit.wire.summary).toBe(false)
+  })
+
+  it('bounds one question text so a pasted document cannot inflate the wire', () => {
+    const long = 'x'.repeat(5000)
+    const state = fold([turnStart(1, 4), question(7, 'a', long)])
+    const text = state.questions[0]?.text ?? ''
+    expect(text.length).toBe(4000)
+    expect(text.endsWith('…')).toBe(true)
   })
 
   it('state round-trips through its schema (persisted-cache boundary)', () => {

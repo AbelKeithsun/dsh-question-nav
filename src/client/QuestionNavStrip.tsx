@@ -1,45 +1,50 @@
 /**
  * Question-nav minimap. Renders a vertical column of small round dots overlaid
- * on the LEFT edge of the conversation column (via the frame-wide
- * `shell.overlay` floating layer): one dot per turn that claimed at least one
- * user question — strictly aligned with the Trajectory view's turn numbering
- * (turns without a question produce no dot). The dot column is vertically
- * centered and clamped to at most 60% of the conversation height, scrolling
- * within that band when the session has more dots than fit.
+ * on the edge of the conversation column (via the frame-wide `shell.overlay`
+ * floating layer): one dot per turn that claimed at least one user question —
+ * strictly aligned with the Trajectory view's turn numbering (turns without a
+ * question produce no dot). The dot column is vertically centered and clamped
+ * to at most 60% of the conversation height, scrolling within that band when
+ * the session has more dots than fit.
+ *
+ * The band is virtualized on a fixed pitch: only the dots inside the viewport
+ * (plus an overscan and the hovered dot's magnification window) are mounted,
+ * while a spacer keeps the scroll geometry exact. A 500-question session
+ * therefore mounts a few dozen buttons, not five hundred.
  *
  * Hovering a dot "selects" it: the selected dot plus its two immediate
  * neighbors on each side magnify (progressively smaller with distance), and a
  * vertical cascade of question cards opens — the selected (center) card is the
  * focus (brand accent, elevated, full question text), the four neighbors are
  * narrower context cards clamped to fewer lines. Every card is clickable and
- * jumps to its question, exactly like clicking the dot. Hovering never scrolls
- * the band — the dot column stays put while you browse.
+ * jumps to its question, exactly like clicking the dot. The cascade is
+ * clamped to the viewport so a dot near an edge never pushes its cards
+ * off-screen.
  *
  * Overflow is paged, not auto-scrolled: two small triangle buttons in the dot
  * style sit above and below the dot queue (▲ / ▼), each click revealing one
  * page of hidden dots (the page size is configurable in the plugin settings,
  * default 5) with a staggered pop-in animation as click feedback. The native
  * scrollbar stays hidden; the triangles themselves are the overflow cue (each
- * appears only while its direction has more to reveal) — no hover auto-scroll
- * of any kind.
+ * appears only while its direction has more to reveal).
  *
  * A scroll-spy marks the reader's position: the dot of the turn at the
- * reading line (35% down the scrollport) carries a ring marker that follows
- * the conversation as it scrolls, streams, or pages its window. The marker
- * never scrolls the band — it is purely a position indicator.
+ * reading line (35% down the scrollport) carries a ring marker. The marker
+ * follows the conversation through an O(1) hit test instead of scanning every
+ * rendered row. When it would leave the band, the band (not the transcript)
+ * scrolls it back into view — only while the pointer is outside the rail.
  *
  * Data source: the host-folded `questionIndex` session projection (whole
  * history, persisted host-side, pushed live through session/projection
  * frames) read through the injected `questionProjection` face, plus the live
  * chat window's questions merged on top for the brief window before a
- * just-sent question lands in the projection. No render-window expansion, no
- * client-side history paging.
+ * just-sent question lands in the projection.
  *
  * Data arrives through the props shares: the framework `useSessions` hook
  * (current session), the registrant inject face (read/subscribe/project/
  * jump), and the bound locale translator.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
@@ -52,7 +57,8 @@ import type { AlignPreference } from '../core/align.ts'
 import type { PageSize } from '../core/page-size.ts'
 import type { JumpFailureCode } from '../core/jump.ts'
 import { DOT_GAP, DOT_SIZE, FOCUS_RADIUS, clampScrollTop, focusCardMetrics, focusScale, focusTier, pageStep } from '../core/focus.ts'
-import { pickActiveDot, readingLineOffset, type ActiveDotRow } from '../core/active-dot.ts'
+import { dotInView, dotWindow } from '../core/virtual.ts'
+import { readingLineOffset } from '../core/active-dot.ts'
 import { formatQuestionTime } from '../core/time.ts'
 import type { QuestionNavKey } from './locales.ts'
 import styles from './question-nav.module.css'
@@ -75,8 +81,8 @@ export interface QuestionNavInjected {
   subscribeContent: (sessionId: SessionId, cb: () => void) => () => void
   /** The session's `questionIndex` projection face, when the host unit is registered. */
   questionProjection: (sessionId: SessionId) => ObservableFace | undefined
-  /** Jump the chat to a question row (pages the window on demand). */
-  jump: (sessionId: SessionId, key: string) => void
+  /** Jump the chat to a question row (pages the window on demand); `turnSeq` is the one-shot anchor. */
+  jump: (sessionId: SessionId, key: string, turnSeq?: number) => void
   /** Current rail anchor edge (defaults to 'left' before the settings section is ready). */
   align: () => AlignPreference
   /** Observe plugin-settings changes (align, page size); returns an unsubscribe. */
@@ -98,6 +104,19 @@ const FAILURE_HINTS: Record<JumpFailureCode, QuestionNavKey> = {
   TIMEOUT: 'jump.timeout',
 }
 
+/** Fixed distance between neighbouring dot tops (matches the CSS column gap). */
+const PITCH = DOT_SIZE + DOT_GAP
+/** Content padding above the first dot (matches `.list`'s block padding). */
+const BAND_PADDING = 8
+/** Extra dots rendered on each side of the viewport. */
+const OVERSCAN = 4
+/**
+ * Below this conversation-column width the rail would cover the conversation
+ * (and its scrollbar) more than it helps, so it hides — the built-in turn
+ * rail applies the same policy at a wider threshold.
+ */
+const MIN_CONVERSATION_WIDTH = 700
+
 /** One card of the focus cascade: a dot inside the magnification window. */
 interface FocusWindowItem {
   dot: TurnDot
@@ -115,8 +134,8 @@ interface FocusState {
   /** Vertical center (viewport px) of the selected dot — the column centers on it. */
   centerY: number
   /** Horizontal anchor — left edge (left-aligned rail) or right edge (right-aligned). */
-  left?: number
   right?: number
+  left?: number
 }
 
 /** Read the projection face value as a question-entry list (structural guard). */
@@ -150,12 +169,72 @@ function sameDots(a: readonly TurnDot[], b: readonly TurnDot[]): boolean {
   return true
 }
 
+/** Structural equality of two loaded-key sets (paging changes them without
+ *  changing the dot list). */
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false
+  for (const value of a) if (!b.has(value)) return false
+  return true
+}
+
+/** Props of one virtualized dot button; primitives only so memo can bail out
+ *  when the scroll-spy or hover state changes a different dot. */
+interface DotViewProps {
+  readonly index: number
+  readonly top: number
+  readonly scale: number
+  readonly focused: boolean
+  readonly current: boolean
+  readonly jumping: boolean
+  readonly loaded: boolean
+  readonly revealDir: 1 | -1 | null
+  readonly revealOrder: number
+  readonly label: string
+  readonly onEnter: (index: number, element: HTMLElement) => void
+  readonly onClick: (index: number) => void
+}
+
+const DotView = memo(function DotView({
+  index, top, scale, focused, current, jumping, loaded, revealDir, revealOrder, label, onEnter, onClick,
+}: DotViewProps): React.JSX.Element {
+  const cls = [styles.dot]
+  if (focused) cls.push(styles.focused)
+  if (jumping) cls.push(styles.active)
+  if (current) cls.push(styles.current)
+  if (!loaded) cls.push(styles.dotUnloaded)
+  if (revealDir === 1) cls.push(styles.dotEnterFromBottom)
+  else if (revealDir === -1) cls.push(styles.dotEnterFromTop)
+  return (
+    <button
+      type="button"
+      className={cls.join(' ')}
+      style={{
+        top,
+        transform: `scale(${scale})`,
+        ...(revealDir === null ? {} : { animationDelay: `${revealOrder * 35}ms` }),
+      }}
+      data-question-nav-focused={focused ? 'true' : undefined}
+      data-question-nav-index={index}
+      aria-label={label}
+      aria-current={current ? 'true' : undefined}
+      aria-busy={jumping ? 'true' : undefined}
+      onMouseEnter={(event) => onEnter(index, event.currentTarget)}
+      onClick={() => onClick(index)}
+    />
+  )
+})
+
 export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | null {
-  const current = props.useSessions((s) => s.current)
-  const summary = props.useSessions((s) => (s.current === undefined ? undefined : s.byId[s.current]))
+  // The selected Session is the row the main view retains (DSH 0.2.x moved the
+  // selection out of SessionListState; WorkspaceBrowser reads it the same way).
+  const current = props.useSessions((s) => (
+    s.ids.find((id) => (s.byId[id]?.retainedBy.mainView ?? 0) > 0)
+  ))
+  const summary = props.useSessions((s) => (current === undefined ? undefined : s.byId[current]))
   const visible = current !== undefined && summary !== undefined && summary.blank !== true
 
   const [dots, setDots] = useState<TurnDot[]>([])
+  const [loadedKeys, setLoadedKeys] = useState<ReadonlySet<string>>(() => new Set())
   const [jumpingKey, setJumpingKey] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [focus, setFocus] = useState<FocusState | null>(null)
@@ -164,35 +243,58 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   const [align, setAlign] = useState<AlignPreference>(() => props.align())
   // Dots revealed per ▲/▼ click (settings scope; drives pageBy's step).
   const [pageSize, setPageSize] = useState<PageSize>(() => props.pageSize())
+  // Cascade top (viewport px), measured and clamped after each focus change.
+  const [cascadeTop, setCascadeTop] = useState<number | null>(null)
+  // Whether the conversation column is too narrow for an edge rail.
+  const [narrow, setNarrow] = useState(false)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const cascadeRef = useRef<HTMLDivElement | null>(null)
   const hintTimerRef = useRef<number | null>(null)
   // Pending focus-clear timer: lets the mouse move from the rail onto a
   // cascade card without dropping the cascade mid-flight.
   const clearFocusTimerRef = useRef<number | null>(null)
   // Last rendered dot list, for the change-detection bail-out below.
   const lastDotsRef = useRef<TurnDot[]>([])
+  const loadedKeysRef = useRef<ReadonlySet<string>>(new Set())
+  // Latest dots for stable callbacks (memoized dots must not re-render on hover).
+  const dotsRef = useRef<TurnDot[]>([])
+  dotsRef.current = dots
+  const focusRef = useRef<FocusState | null>(null)
+  focusRef.current = focus
+  // Whether the pointer works the rail; the active-marker follow must not
+  // move the band under the hand.
+  const pointerInsideRef = useRef(false)
   // Whether the dot band overflows its 60% clamp (drives the ▲/▼ paging
   // buttons).
   const [scrollable, setScrollable] = useState(false)
-  // Scroll offset of the band + its max offset: drives the ▲/▼ visibility
-  // (each direction hides once there is nothing more to reveal).
-  const [scrollPos, setScrollPos] = useState<{ top: number; max: number }>({ top: 0, max: 0 })
+  // Scroll offset / viewport height of the band: the virtualization input and
+  // the ▲/▼ visibility driver.
+  const [scrollPos, setScrollPos] = useState<{ top: number; max: number; height: number }>({ top: 0, max: 0, height: 0 })
   // Dots revealed by the latest ▲/▼ click: key → stagger order + travel
   // direction. Drives a short staggered pop-in animation so the click has a
   // visible effect; cleared by a timer once the animation has played out.
   const [revealed, setRevealed] = useState<ReadonlyMap<string, { dir: 1 | -1; order: number }> | null>(null)
   const revealTimerRef = useRef<number | null>(null)
 
-  const syncScroll = (): void => {
+  const syncScroll = useCallback((): void => {
     const list = listRef.current
     if (list === null) return
     const max = Math.max(0, list.scrollHeight - list.clientHeight)
-    setScrollPos({ top: list.scrollTop, max })
-  }
+    const next = { top: list.scrollTop, max, height: list.clientHeight }
+    setScrollPos((prev) => (
+      prev.top === next.top && prev.max === next.max && prev.height === next.height ? prev : next
+    ))
+    // A user-driven scroll moves the dots under the cascade; close it rather
+    // than leave the cards anchored to a dot that scrolled away.
+    if (focusRef.current !== null) {
+      setFocus(null)
+      setCascadeTop(null)
+    }
+  }, [])
 
-  // Page the band by one DOT_PAGE_ROWS click in the given direction, then mark
-  // the dots the page just brought into view so they play a staggered pop-in
+  // Page the band by one page of dots in the given direction, then mark the
+  // dots the page just brought into view so they play a staggered pop-in
   // animation in the direction of travel (▼ → rise from below, ▲ → drop from
   // above) — the visual confirmation that the click revealed new dots.
   const pageBy = (dir: 1 | -1): void => {
@@ -201,30 +303,22 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     const max = Math.max(0, list.scrollHeight - list.clientHeight)
     const target = clampScrollTop(list.scrollTop + dir * pageStep(DOT_SIZE, DOT_GAP, pageSize), max)
     if (target === list.scrollTop) return
-    // Snapshot which dots are geometrically inside the band before the jump
-    // (the container rect does not move when its content scrolls).
-    const band = list.getBoundingClientRect()
-    const els = Array.from(list.querySelectorAll<HTMLElement>('[data-question-nav-key]'))
-    const wasVisible = els.map((el) => {
-      const r = el.getBoundingClientRect()
-      return r.bottom > band.top && r.top < band.bottom
-    })
+    const before = dotWindow(dots.length, list.scrollTop, list.clientHeight, PITCH, BAND_PADDING, 0)
     list.scrollTop = target
     syncScroll()
-    const next = new Map<string, { dir: 1 | -1; order: number }>()
-    const fresh: string[] = []
-    els.forEach((el, i) => {
-      if (wasVisible[i]) return
-      const r = el.getBoundingClientRect()
-      const key = el.dataset.questionNavKey
-      if (key !== undefined && r.bottom > band.top && r.top < band.bottom) {
-        fresh.push(key)
-      }
-    })
+    const after = dotWindow(dots.length, target, list.clientHeight, PITCH, BAND_PADDING, 0)
+    const fresh: number[] = []
+    for (let index = after.start; index <= after.end; index += 1) {
+      if (index < before.start || index > before.end) fresh.push(index)
+    }
     // Stagger radiates from the clicked triangle: paging down (▼) starts at
     // the bottom of the fresh batch, paging up (▲) at the top.
     if (dir === 1) fresh.reverse()
-    fresh.forEach((key, order) => next.set(key, { dir, order }))
+    const next = new Map<string, { dir: 1 | -1; order: number }>()
+    fresh.forEach((index, order) => {
+      const dot = dots[index]
+      if (dot !== undefined) next.set(dot.key, { dir, order })
+    })
     if (next.size === 0) return
     setRevealed(next)
     if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current)
@@ -246,7 +340,10 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
   }
   const scheduleClearFocus = (): void => {
     cancelClearFocus()
-    clearFocusTimerRef.current = window.setTimeout(() => setFocus(null), 240)
+    clearFocusTimerRef.current = window.setTimeout(() => {
+      setFocus(null)
+      setCascadeTop(null)
+    }, 240)
   }
 
   // Follow the plugin settings from the settings scope (an align change
@@ -272,13 +369,21 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     if (!visible || current === undefined) {
       setDots([])
       lastDotsRef.current = []
+      setLoadedKeys(new Set())
+      loadedKeysRef.current = new Set()
       return
     }
     const sessionId = current
     const face = props.questionProjection(sessionId)
     const refresh = (): void => {
       const grouped = groupQuestionsByTurn(projectionEntries(face))
-      const next = mergeLiveQuestions(grouped, props.readQuestions(sessionId))
+      const live = props.readQuestions(sessionId)
+      const next = mergeLiveQuestions(grouped, live)
+      const nextLoaded = new Set(live.map((question) => question.key))
+      if (!sameSet(nextLoaded, loadedKeysRef.current)) {
+        loadedKeysRef.current = nextLoaded
+        setLoadedKeys(nextLoaded)
+      }
       // Identical content (a streaming update that added no question): re-use
       // the previous array reference so React bails out of re-rendering the
       // strip — the common case during assistant streaming.
@@ -309,8 +414,8 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     return () => window.removeEventListener('question-nav:jump-failed', onJumpFailed)
   }, [props])
 
-  // Anchor the minimap to the conversation column: position it at the left
-  // edge of the conversation root and reserve a thin rail with padding-left.
+  // Anchor the minimap to the conversation column: position it at the
+  // configured edge of the conversation root and reserve a thin rail.
   //
   // A layout-correction loop keeps the rail pinned to the conversation even
   // when an outside panel (e.g. a browser-extension sidebar like Doubao) moves
@@ -329,13 +434,21 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     const observed = { frame: null as Element | null, convRoot: null as Element | null }
 
     const applyLayout = (): boolean => {
-      const panel = panelRef.current
-      if (panel === null) return false
-      const frame = panel.closest('[data-shell-overlay]')?.parentElement ?? null
       const convRoot = findConvRoot()
       // Keep looping while the anchors are not both present (conversation not
       // mounted yet / mid-reflow), so a late mount still aligns.
-      if (frame === null || convRoot === null) return true
+      if (convRoot === null) return true
+      const convRect = convRoot.getBoundingClientRect()
+      const tooNarrow = convRect.width > 0 && convRect.width < MIN_CONVERSATION_WIDTH
+      setNarrow((prev) => (prev === tooNarrow ? prev : tooNarrow))
+      if (tooNarrow) return false
+      const panel = panelRef.current
+      if (panel === null) return true
+      const frame = panel.closest('[data-shell-overlay]')?.parentElement ?? null
+      // Never snap onto a transient box: keep correcting until the
+      // conversation has a real footprint again.
+      if (frame === null || convRect.height <= 0 || convRect.width <= 0) return true
+      const frameRect = frame.getBoundingClientRect()
       // Keep observing the live nodes: the conversation root may remount
       // (e.g. after a panel-triggered reflow), which silently detaches an
       // earlier ResizeObserver target.
@@ -349,11 +462,6 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
           observed.convRoot = convRoot
         }
       }
-      const frameRect = frame.getBoundingClientRect()
-      const convRect = convRoot.getBoundingClientRect()
-      // Never snap onto a transient box: keep correcting until the
-      // conversation has a real footprint again.
-      if (convRect.height <= 0 || convRect.width <= 0) return true
       const top = `${convRect.top - frameRect.top}px`
       const height = `${convRect.height}px`
       // Anchor to the configured edge: keep the other edge's inline style
@@ -419,7 +527,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
       observer?.disconnect()
       window.removeEventListener('resize', wake)
     }
-  }, [visible, align])
+  }, [visible, align, narrow])
 
   // Detect band overflow: drives the ▲/▼ paging buttons. Re-checked when the
   // dots change and whenever the band itself resizes (the layout loop above
@@ -436,13 +544,23 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     const observer = new ResizeObserver(check)
     observer.observe(list)
     return () => observer.disconnect()
-  }, [dots, align])
+  }, [dots, align, syncScroll])
+
+  const keyToDot = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const dot of dots) {
+      for (const memberKey of dot.memberKeys) {
+        if (!map.has(memberKey)) map.set(memberKey, dot.key)
+      }
+    }
+    return map
+  }, [dots])
 
   // Scroll-spy: mark the dot whose turn sits at the reader's position and
   // follow the conversation as it scrolls. The reading line is 35% down the
-  // scrollport (see core/active-dot.ts), so the marker reads as "the question
-  // I am looking at". Only rendered rows participate: a paged-out window
-  // unmounts older questions, and the marker tracks what is on screen.
+  // scrollport (see core/active-dot.ts). One hit test per animation frame
+  // replaces the old per-row scan: the marker reads as "the question I am
+  // looking at" without measuring every rendered row.
   useEffect(() => {
     if (!visible || dots.length === 0) {
       setCurrentKey(null)
@@ -461,7 +579,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
         setCurrentKey(null)
         return
       }
-      // Content growth (streaming, paging) shifts row tops without a scroll
+      // Content growth (streaming, paging) shifts rows without a scroll
       // event; re-observe the flow element across remounts.
       if (observer !== null && observedFlow !== flow) {
         observer.disconnect()
@@ -470,26 +588,27 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
       }
       const portRect = scrollport.getBoundingClientRect()
       if (portRect.height <= 0) return
-      // Key lookup without interpolating a selector (chat keys contain ':').
-      const rendered = new Map<string, HTMLElement>()
-      for (const row of flow.querySelectorAll<HTMLElement>('[data-chat-anchor-key]')) {
+      const x = portRect.left + portRect.width / 2
+      const y = portRect.top + readingLineOffset(portRect.height)
+      const stack = typeof document.elementsFromPoint === 'function'
+        ? document.elementsFromPoint(x, y)
+        : []
+      // Walk from the reading line to the nearest question row above it: the
+      // line usually sits on an assistant message, whose own key is not a dot.
+      let row = stack.find((element) => element.closest('[data-chat-anchor-key]') !== null)?.closest<HTMLElement>('[data-chat-anchor-key]') ?? null
+      let guard = 0
+      while (row !== null && guard < 64) {
         const key = row.dataset.chatAnchorKey
-        if (key !== undefined && !rendered.has(key)) rendered.set(key, row)
-      }
-      const rows: ActiveDotRow[] = []
-      for (const dot of dots) {
-        // The turn's first rendered question row anchors the dot (memberKeys
-        // are in seq order, so the first hit is the turn's topmost row).
-        for (const memberKey of dot.memberKeys) {
-          const row = rendered.get(memberKey)
-          if (row !== undefined) {
-            rows.push({ key: dot.key, top: row.getBoundingClientRect().top - portRect.top })
-            break
-          }
+        const dotKey = key === undefined ? undefined : keyToDot.get(key)
+        if (dotKey !== undefined) {
+          setCurrentKey((prev) => (prev === dotKey ? prev : dotKey))
+          return
         }
+        row = row.previousElementSibling as HTMLElement | null
+        guard += 1
       }
-      const next = pickActiveDot(rows, readingLineOffset(portRect.height))
-      setCurrentKey((prev) => (prev === next ? prev : next))
+      // Nothing above the line yet (still loading / reading above the first
+      // question): keep the previous marker rather than flickering it off.
     }
     const schedule = (): void => {
       if (!disposed && raf === 0) raf = requestAnimationFrame(compute)
@@ -510,7 +629,38 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
       document.removeEventListener('scroll', schedule, true)
       window.removeEventListener('resize', schedule)
     }
-  }, [visible, dots])
+  }, [visible, dots, keyToDot])
+
+  // Keep the active marker inside the band: when the reader's position leaves
+  // the comfortable zone, scroll the band (never the transcript) to center
+  // it. Suppressed while the pointer is on the rail so hover never moves the
+  // dots under the hand.
+  useEffect(() => {
+    if (currentKey === null || !scrollable || pointerInsideRef.current) return
+    const list = listRef.current
+    if (list === null || list.clientHeight <= 0) return
+    const index = dots.findIndex((dot) => dot.key === currentKey)
+    if (index < 0) return
+    if (dotInView(index, list.scrollTop, list.clientHeight, PITCH, BAND_PADDING, PITCH * 1.5)) return
+    const top = BAND_PADDING + index * PITCH
+    list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, top - list.clientHeight / 2))
+  }, [currentKey, dots, scrollable])
+
+  // Measure the cascade after each focus change and clamp it into the
+  // viewport: a dot near the top or bottom edge must not push its cards
+  // off-screen.
+  useLayoutEffect(() => {
+    if (focus === null) {
+      setCascadeTop(null)
+      return
+    }
+    const element = cascadeRef.current
+    if (element === null) return
+    const height = element.getBoundingClientRect().height
+    if (height <= 0) return
+    const desired = Math.max(8, Math.min(window.innerHeight - height - 8, focus.centerY - height / 2))
+    setCascadeTop((prev) => (prev !== null && Math.abs(prev - desired) < 0.5 ? prev : desired))
+  }, [focus])
 
   // Clear any pending timers on unmount.
   useEffect(() => () => {
@@ -520,12 +670,10 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  if (!visible) return null
-
   const onJump = (dot: TurnDot): void => {
     if (current === undefined) return
     setJumpingKey(dot.key)
-    props.jump(current, dot.key)
+    props.jump(current, dot.key, dot.turnSeq ?? undefined)
     window.setTimeout(() => setJumpingKey((k) => (k === dot.key ? null : k)), 600)
   }
 
@@ -535,8 +683,7 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     cancelClearFocus()
     const r = target.getBoundingClientRect()
     // The cascade opens away from the rail: to the right of the dots on a
-    // left-anchored rail, to the left on a right-anchored one. The column is
-    // vertically centered on the selected dot (top: centerY + translateY(-50%)).
+    // left-anchored rail, to the left on a right-anchored one.
     const horizontal = align === 'right'
       ? { right: window.innerWidth - r.left + 10 }
       : { left: r.right + 10 }
@@ -549,14 +696,53 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
     setFocus({ key: dot.key, items, centerY: r.top + r.height / 2, ...horizontal })
   }
 
+  const onEnterDot = useCallback((index: number, element: HTMLElement): void => {
+    const dot = dotsRef.current[index]
+    if (dot !== undefined) openFocus(dot, element)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dots, align])
+
+  const onClickDot = useCallback((index: number): void => {
+    const dot = dotsRef.current[index]
+    if (dot !== undefined) onJump(dot)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dots, current])
+
   const t = props.t
   const selectedIndex = focus === null ? -1 : dots.findIndex((d) => d.key === focus.key)
+
+  // Virtualization: render the viewport slice, the hovered magnification
+  // window, and a small overscan only.
+  const pinned = useMemo(() => {
+    if (selectedIndex < 0) return []
+    const out: number[] = []
+    const lo = Math.max(0, selectedIndex - FOCUS_RADIUS)
+    const hi = Math.min(dots.length - 1, selectedIndex + FOCUS_RADIUS)
+    for (let index = lo; index <= hi; index += 1) out.push(index)
+    return out
+  }, [selectedIndex, dots.length])
+
+  const windowRange = useMemo(
+    () => dotWindow(dots.length, scrollPos.top, scrollPos.height, PITCH, BAND_PADDING, OVERSCAN, pinned),
+    [dots.length, scrollPos.top, scrollPos.height, pinned],
+  )
+
+  const visibleDots: { dot: TurnDot; index: number }[] = []
+  for (let index = windowRange.start; index <= windowRange.end; index += 1) {
+    const dot = dots[index]
+    if (dot !== undefined) visibleDots.push({ dot, index })
+  }
+
+  // Every hook above runs unconditionally; only the output is conditional.
+  if (!visible || narrow) return null
 
   return (
     <div
       ref={panelRef}
       className={align === 'right' ? `${styles.rail} ${styles.railRight}` : styles.rail}
       data-question-nav="rail"
+      onPointerEnter={() => { pointerInsideRef.current = true }}
+      onPointerLeave={() => { pointerInsideRef.current = false }}
     >
       <div className={styles.queue}>
         {dots.length === 0 ? (
@@ -581,37 +767,29 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
               onScroll={syncScroll}
               onMouseLeave={scheduleClearFocus}
             >
-              <div className={styles.dots}>
-                {dots.map((dot, index) => {
-                  const isFocused = focus !== null && focus.key === dot.key
-                  // Progressive magnification: selected largest, ±1 smaller, ±2
-                  // smaller still, the rest base scale.
+              <div
+                className={styles.dots}
+                style={{ height: dots.length === 0 ? 0 : dots.length * PITCH - DOT_GAP }}
+              >
+                {visibleDots.map(({ dot, index }) => {
                   const tier = selectedIndex < 0 ? null : focusTier(index - selectedIndex)
                   const scale = jumpingKey === dot.key ? 1.6 : tier !== null ? focusScale(tier) : 1
-                  // Click-paging feedback: dots just paged into view play a
-                  // staggered pop-in, traveling in the paging direction.
                   const reveal = revealed?.get(dot.key)
-                  const cls = [styles.dot]
-                  if (isFocused) cls.push(styles.focused)
-                  if (jumpingKey === dot.key) cls.push(styles.active)
-                  if (currentKey === dot.key) cls.push(styles.current)
-                  if (reveal !== undefined) {
-                    cls.push(reveal.dir === 1 ? styles.dotEnterFromBottom : styles.dotEnterFromTop)
-                  }
                   return (
-                    <button
+                    <DotView
                       key={dot.key}
-                      className={cls.join(' ')}
-                      style={{
-                        transform: `scale(${scale})`,
-                        ...(reveal !== undefined ? { animationDelay: `${reveal.order * 35}ms` } : {}),
-                      }}
-                      data-question-nav-focused={isFocused ? 'true' : undefined}
-                      data-question-nav-index={index}
-                      data-question-nav-key={dot.key}
-                      aria-label={dot.texts[0] ?? ''}
-                      onMouseEnter={(e) => openFocus(dot, e.currentTarget)}
-                      onClick={() => onJump(dot)}
+                      index={index}
+                      top={index * PITCH}
+                      scale={scale}
+                      focused={focus !== null && focus.key === dot.key}
+                      current={currentKey === dot.key}
+                      jumping={jumpingKey === dot.key}
+                      loaded={dot.memberKeys.some((key) => loadedKeys.has(key))}
+                      revealDir={reveal === undefined ? null : reveal.dir}
+                      revealOrder={reveal === undefined ? 0 : reveal.order}
+                      label={dot.texts[0] ?? ''}
+                      onEnter={onEnterDot}
+                      onClick={onClickDot}
                     />
                   )
                 })}
@@ -645,16 +823,17 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
       {focus !== null
         ? createPortal(
             /* The vertical cascade: one crisp card per window dot, stacked
-               non-overlapping, vertically centered on the selected dot.
-               Hovering the cascade keeps it alive (the rail only re-arms its
-               clear once the mouse leaves both). */
+               non-overlapping, vertically centered on the selected dot and
+               clamped into the viewport. Hovering the cascade keeps it alive
+               (the rail only re-arms its clear once the mouse leaves both). */
             <div
+              ref={cascadeRef}
               className={align === 'right' ? `${styles.cascade} ${styles.cascadeRight}` : styles.cascade}
               style={{
-                ...(focus.left !== undefined ? { left: focus.left } : {}),
-                ...(focus.right !== undefined ? { right: focus.right } : {}),
-                top: focus.centerY,
-                transform: 'translateY(-50%)',
+                ...(focus.left === undefined ? {} : { left: focus.left }),
+                ...(focus.right === undefined ? {} : { right: focus.right }),
+                top: cascadeTop ?? focus.centerY,
+                transform: cascadeTop === null ? 'translateY(-50%)' : undefined,
               }}
               onMouseEnter={cancelClearFocus}
               onMouseLeave={scheduleClearFocus}
@@ -676,9 +855,15 @@ export function QuestionNavStrip(props: ComponentProps): React.JSX.Element | nul
                     key={item.dot.key}
                     className={cls}
                     role="button"
-                    tabIndex={-1}
+                    tabIndex={0}
                     style={{ width: metrics.widthPx }}
+                    onFocus={cancelClearFocus}
                     onClick={() => onJump(item.dot)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      onJump(item.dot)
+                    }}
                   >
                     {isSelected && item.dot.turn !== null ? (
                       <div className={styles.cardTitle}>Turn {item.dot.turn}</div>

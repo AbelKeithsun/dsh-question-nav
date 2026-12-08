@@ -6,6 +6,8 @@
 export interface QuestionEntry {
   /** Turn that claimed this question (turn/start the event followed). */
   turn: number
+  /** Event seq of that turn's `turn/start` — the one-shot jump anchor. */
+  turnSeq: number
   /** UserMessage id; the client derives the chat anchor key from it. */
   id: string
   /** Event seq of the user/message event (ordering + jump anchor seq). */

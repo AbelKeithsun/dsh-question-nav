@@ -9,24 +9,25 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { questionIndexProjectionDefinition } from './projection.ts'
-import { questionNavSettingsNamespace, QuestionNavSettingsSchema } from './settings.ts'
+import { QuestionNavSettingsSchema } from './settings.ts'
 
-/** Cordis plugin name. */
+/** Cordis plugin name. Also this plugin's profile entry id: the Loader derives
+ * the settings namespace from it, and the browser form reads the same id. */
 export const name = 'dsh-question-nav'
 
+/** The plugin's durable settings schema; the Loader derives the profile entry
+ * (and its auto-generated settings page) from this export. */
+export const Config = QuestionNavSettingsSchema
+
 /**
- * Register the `questionIndex` unit and the plugin's durable settings
- * namespace. Both registries are optional capabilities (absent in headless
- * compositions), so each registration rides `ctx.inject`: without them the
- * host half simply contributes nothing and the browser strip falls back to
- * live-window questions and the default rail alignment.
+ * Register the `questionIndex` unit. The projection registry is an optional
+ * capability (absent in headless compositions), so the registration rides
+ * `ctx.inject`: without it the host half simply contributes nothing and the
+ * browser strip falls back to live-window questions.
  * @param ctx - plugin context.
  */
 export function apply(ctx: Context): void {
   ctx.inject(['sessionProjections'], (inner) => {
     inner.sessionProjections.register(questionIndexProjectionDefinition)
-  })
-  ctx.inject(['settings'], (settingsCtx) => {
-    settingsCtx.settings.register(questionNavSettingsNamespace, QuestionNavSettingsSchema)
   })
 }
