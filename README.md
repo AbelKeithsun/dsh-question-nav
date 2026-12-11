@@ -110,7 +110,15 @@ Plugin settings (rail alignment + dots per page):
 
 - DeepSeek Harness Web GUI on the **DSH 0.2.x** line (built against the
   `0.2.2-rc.5` SDK packages; a runnable DSH profile with the `dsh` CLI).
-- Node.js `>= 20` (matches the DSH SDK peer range).
+- Node.js `^22.19.0` or `>= 24.0.0`.
+
+## Latest release
+
+**0.9.4** is the current stable release for the DSH 0.2.x line. It keeps the
+rail bound to the selected Chat transcript: switching to Trajectory, Memory,
+todos, skills, or another conversation view hides the rail and restores it when
+Chat is selected again. The release also includes regression coverage for the
+conversation anchor and view switching.
 
 ## Which version to install
 
