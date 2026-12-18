@@ -33,13 +33,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-// Type-only: pulls the settings shell's SlotMap merge ('settings.plugins.tab')
-// and the ctx.configForms Context merge.
+// Type-only: pulls the ctx.configForms Context merge.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // Type-only: pulls the session standard props (props.useSessions).
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 // Type-only: pulls the conversation service (ctx.uiConversation) whose 'chat'
-// target carries the live chat window this plugin reads on 0.2.x.
+// target carries the live chat window on DSH 0.2.x and 0.3.x.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { QuestionNavStrip, type ObservableFace, type QuestionNavInjected } from './QuestionNavStrip.tsx'
 import { QuestionNavSettingsTab } from './QuestionNavSettingsTab.tsx'
@@ -54,7 +53,7 @@ import { isChatViewActive } from './conversation-anchor.ts'
 /** Locale namespace this plugin owns. */
 const NS = 'question-nav'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** question-nav surface copy. */
     'question-nav': QuestionNavKey
@@ -260,8 +259,8 @@ export function apply(ctx: ClientContext): void {
   // for it. Without it the strip simply keeps the default left alignment.
   ctx.inject(['configForms'], (scopeCtx) => {
     settings.attach(scopeCtx.configForms.get<QuestionNavSection>(QUESTION_NAV_SETTINGS_NS))
-    ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
-      name: 'settings.plugins.tab',
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section',
       id: 'question-nav',
       order: 100,
       label: () => t('settings.tab'),

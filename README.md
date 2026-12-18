@@ -30,7 +30,7 @@ Plugin settings (rail alignment + dots per page):
 ## What it does
 
 - **Left-edge dot minimap** (embedded, not reserving any width). The rail's
-  anchor edge is configurable — **Settings → Plugins → Question Nav → Rail
+  anchor edge is configurable — **Settings → Question Nav → Rail
   alignment** switches it between the left and right edge of the conversation
   column.
 - **Height-capped and scrollable**: the dot column is vertically centered and
@@ -98,8 +98,8 @@ Plugin settings (rail alignment + dots per page):
   scrollbar is hidden and two small triangle buttons in the dot style appear —
   **▲ above the dot queue and ▼ below it** — each click revealing the next
   page of hidden dots, which pop in with a short staggered animation as click
-  feedback. The page size is configurable — **Settings → Plugins → Question
-  Nav → Dots per page** (3 / 5 / 8 / 10, default 5). The triangles themselves
+  feedback. The page size is configurable — **Settings → Question Nav → Dots
+  per page** (3 / 5 / 8 / 10, default 5). The triangles themselves
   are the overflow cue — each appears only while its direction has more dots
   to reveal (wheel and trackpad still scroll too); **hovering never scrolls
   the band**, so the dots stay put while you browse.
@@ -108,17 +108,21 @@ Plugin settings (rail alignment + dots per page):
 
 ## Requirements
 
-- DeepSeek Harness Web GUI on the **DSH 0.2.x** line (built against the
-  `0.2.2-rc.5` SDK packages; a runnable DSH profile with the `dsh` CLI).
+- DeepSeek Harness Web GUI on either the **DSH 0.2.x** line (minimum
+  `0.2.2-rc.5`) or the **DSH 0.3.x** line (minimum `0.3.0-rc.3`). The current
+  release is built and type-checked against
+  the `0.3.0-rc.3` SDK packages.
 - Node.js `^22.19.0` or `>= 24.0.0`.
 
 ## Latest release
 
-**0.9.4** is the current stable release for the DSH 0.2.x line. It keeps the
-rail bound to the selected Chat transcript: switching to Trajectory, Memory,
-todos, skills, or another conversation view hides the rail and restores it when
-Chat is selected again. The release also includes regression coverage for the
-conversation anchor and view switching.
+**0.9.5** is the current stable release. It supports DSH `0.3.0-rc.3` and later
+`0.3.x` releases while retaining compatibility with the DSH 0.2.x line. It
+keeps the rail bound to the selected Chat transcript: switching to Trajectory,
+Memory, todos, skills, or another conversation view hides the rail and restores
+it when Chat is selected again. Its custom settings page uses DSH's current
+`settings.section` API. The client build and type checks use React 19, as
+required by current DSH releases.
 
 ## Which version to install
 
@@ -127,13 +131,13 @@ matches the DSH build your GUI runs on:
 
 | npm dist-tag | Version | Targets the DSH | Status |
 |---|---|---|---|
-| `latest` | `0.9.x` | `0.2.2-rc.5` SDK line (DSH 0.2.x) | **Stable** — current builds |
+| `latest` | `0.9.x` | DSH `0.2.x` (`0.2.2-rc.5`+) and DSH `0.3.x` (`0.3.0-rc.3`+) | **Stable** — current builds |
 | `alpha` | `0.8.0-alpha.x` | `0.1.2-alpha.2` SDK line | Legacy Alpha line |
 | — (pin) | `0.7.8` | `0.1.1-rc.1` SDK line | Legacy stable line |
 
-- **Most users install `latest`** — it targets the current DSH 0.2.x line and
-  reads the live chat through the `uiConversation` service, jumping with
-  `session.loadThrough(turnSeq)`.
+- **Most users install `latest`** — it supports current DSH 0.2.x and 0.3.x
+  builds, and reads the live chat through the `uiConversation` service, jumping
+  with `session.loadThrough(turnSeq)`.
 - **Still on DSH `0.1.1-rc.x`?** Pin `0.7.8`; the 0.9.x build targets APIs
   that line does not have.
 - **On the `0.1.2-alpha.2` Alpha GUI?** Pin `0.8.0-alpha.1` (the `alpha` tag).

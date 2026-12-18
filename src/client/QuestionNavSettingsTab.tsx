@@ -1,7 +1,7 @@
 /**
- * The plugin's settings page inside the shell's Plugins section
- * (`settings.plugins.tab`): two segmented controls — which edge of the
- * conversation column the dot rail anchors to, and how many hidden dots one
+ * The plugin's settings section (`settings.section`) provides two segmented
+ * controls: which edge of the conversation column the dot rail anchors to, and
+ * how many hidden dots one
  * ▲/▼ paging-button click reveals. The choices are written to the
  * `question-nav` settings namespace (registered by the host half); the strip
  * re-anchors and re-steps live when the snapshot changes.
@@ -10,16 +10,16 @@
  */
 
 import { useEffect, useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-// Type-only: pulls the settings shell's SlotMap merge ('settings.plugins.tab').
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+// Type-only: pulls the settings section SlotMap merge.
+import type {} from '@deepseek-ai/dsh-client-ui-settings-general/client'
 import { ALIGN_OPTIONS } from '../core/align.ts'
 import { PAGE_SIZE_OPTIONS } from '../core/page-size.ts'
 import type { QuestionNavInjected } from './QuestionNavStrip.tsx'
 import type { QuestionNavKey } from './locales.ts'
 import styles from './question-nav.module.css'
 
-type ComponentProps = PropsRuntime<'settings.plugins.tab'> & QuestionNavInjected & PropsLocale<'question-nav'>
+type ComponentProps = PropsRuntime<'settings.section'> & QuestionNavInjected & PropsLocale<'question-nav'>
 
 /** Re-render on settings snapshot changes (the register inject face is static). */
 function useSettingsTick(subscribe: QuestionNavInjected['subscribeSettings']): void {
